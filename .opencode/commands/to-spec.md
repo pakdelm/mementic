@@ -1,5 +1,5 @@
 ---
-description: Turn the current conversation into a spec under .opencode/specs/
+description: Turn the current conversation into a spec under .agents/specs/
 ---
 
-Load the `to-spec` skill and turn the current conversation into a spec. $ARGUMENTS
+Read and follow `.agents/commands/to-spec.md` with `$ARGUMENTS`.

@@ -2,10 +2,10 @@
   "$schema": "https://opencode.ai/config.json",
   "instructions": [
     "AGENTS.md",
-    ".opencode/instructions/python-style.md",
-    ".opencode/instructions/testing.md",
-    ".opencode/instructions/project-conventions.md",
-    ".opencode/instructions/libraries.md"
+    ".agents/rules/python-style.md",
+    ".agents/rules/testing.md",
+    ".agents/rules/project-conventions.md",
+    ".agents/rules/libraries.md"
   ],
   "permissions": [
     { "action": "*", "resource": "*", "effect": "allow" },
