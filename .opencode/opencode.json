@@ -1,0 +1,24 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md",
+    ".agents/rules/python-style.md",
+    ".agents/rules/testing.md",
+    ".agents/rules/project-conventions.md",
+    ".agents/rules/libraries.md"
+  ],
+  "permissions": [
+    { "action": "*", "resource": "*", "effect": "allow" },
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "*.env.*", "effect": "deny" },
+    { "action": "read", "resource": "*.env.example", "effect": "allow" },
+    { "action": "shell", "resource": "rm -rf /", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf ~", "effect": "deny" }
+  ],
+  "worktree": {
+    "directory": "../mementic-worktrees"
+  },
+  "experimental": {
+    "subagent_depth": 2
+  }
+}

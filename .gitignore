@@ -24,6 +24,12 @@ build/
 /.mementic/
 audit.jsonl
 
+# Antigravity sandbox session persistence
+/.agy-sessions/
+
+# Local specs and plans
+/.agents/specs/
+
 # IDE
 .vscode/
 .idea/
