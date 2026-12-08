@@ -54,7 +54,7 @@ def test_load_template_contains_cli_commands() -> None:
     """The template references all mementic CLI commands."""
     template = load_template()
     for command in (
-        "query keywords",
+        "mementic query -c",
         "query files",
         "add decision",
         "add constraint",
@@ -67,16 +67,17 @@ def test_load_template_contains_cli_commands() -> None:
 def test_load_template_uses_compact_flag_and_batch() -> None:
     """Query commands use -c, and one batch covers exploration reads."""
     template = load_template()
-    assert "mementic query keywords -c" in template
+    assert "mementic query -c <topic or question>" in template
     assert "mementic query file <path> -c" in template
     assert "mementic query files <path...> -c" in template
     assert "at most one" in template
 
 
-def test_load_template_caps_query_terms() -> None:
-    """The query guidance keeps keyword batches short to limit pack size."""
+def test_load_template_uses_unified_query_command() -> None:
+    """The query guidance uses unified mementic query instead of query keywords."""
     template = load_template()
-    assert "<5-8 narrow terms>" in template
+    assert "mementic query -c <topic or question>" in template
+    assert "query keywords" not in template
 
 
 def test_load_template_keeps_four_steps_within_line_budget() -> None:

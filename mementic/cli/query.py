@@ -7,8 +7,10 @@ agent-enforcement contract. JSON mode skips that line.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import typer
+from typer.core import TyperGroup
 
 from mementic.cli import context
 from mementic.cli.query_files import files
@@ -19,32 +21,36 @@ from mementic.context import (
     format_context_pack_json,
     format_evolution,
     format_file_history_json,
+    search_entries,
     split_pack_budget,
 )
 from mementic.text import sanitize
 
-query_app = typer.Typer(help="Search and retrieve from the knowledge graph")
+_STOP_WORDS_HINT = (
+    "No searchable terms left after removing common stop words. Try specific topic keywords."
+)
 
 
-@query_app.command()
-def keywords(
-    keywords: list[str] = typer.Argument(
-        ..., help="Keywords for matching (e.g. auth login session pydantic)"
-    ),
-    max_tokens: int | None = typer.Option(
-        None,
-        "--max-tokens",
-        help="Total token budget for the pack; overrides both section budgets proportionally",
-    ),
-    json_output: bool = typer.Option(False, "--json", help="Output as JSON"),
-    compact: bool = typer.Option(
-        False,
-        "--compact",
-        "-c",
-        help="Agent-friendly output: summary line plus undecorated pack text",
-    ),
-) -> None:
-    """Return ranked context pack of constraints and decisions matched by keywords."""
+class QueryTyperGroup(TyperGroup):
+    """Command group that routes free-text queries to the hidden default command."""
+
+    DEFAULT_COMMAND_NAME: str = "_query"
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        """Route non-subcommand invocations and option-first queries to ``_query``."""
+        if args and args[0] not in ("-h", "--help") and args[0] not in self.commands:
+            args = [self.DEFAULT_COMMAND_NAME, *args]
+        return super().parse_args(ctx, args)
+
+
+query_app = typer.Typer(
+    cls=QueryTyperGroup,
+    help="Search and retrieve from the knowledge graph",
+)
+
+
+def _validate_max_tokens(max_tokens: int | None) -> None:
+    """Exit with code 2 when ``--max-tokens`` is provided and non-positive."""
     if max_tokens is not None and max_tokens < 1:
         typer.echo(
             f"Error: --max-tokens must be at least 1 (got {max_tokens}). "
@@ -54,6 +60,15 @@ def keywords(
         )
         raise typer.Exit(code=2)
 
+
+def _run_pack_query(
+    terms: list[str],
+    *,
+    max_tokens: int | None,
+    json_output: bool,
+    compact: bool,
+) -> None:
+    """Run a live-only, dead-path-filtered context-pack query."""
     paths = context.resolve_paths()
     with context.resolve_store(paths) as store:
         constraints = store.get_live_constraints()
@@ -66,7 +81,7 @@ def keywords(
             constraints,
             max_constraint_tokens=max_constraint_tokens,
             max_decision_tokens=max_decision_tokens,
-            keywords=keywords,
+            keywords=terms,
             path_exists=paths.entity_exists,
         )
         typer.echo(json.dumps(result_json, indent=2, default=str))
@@ -77,11 +92,12 @@ def keywords(
         constraints,
         max_constraint_tokens=max_constraint_tokens,
         max_decision_tokens=max_decision_tokens,
-        keywords=keywords,
+        keywords=terms,
         path_exists=paths.entity_exists,
     )
     stats = result.stats
-    kw_list = ", ".join(keywords)
+    display_terms = result.normalized_terms or terms
+    kw_list = ", ".join(display_terms)
     typer.echo(
         f"[mementic: {stats.shown_constraints} of {stats.matched_constraints} constraints, "
         f"{stats.shown_decisions} of {stats.matched_decisions} decisions | {kw_list}]"
@@ -111,6 +127,200 @@ def keywords(
             markdown(result.text),
             title=f"Context pack: {escape(kw_list)}",
         )
+    )
+
+
+def _run_human_search(terms: list[str], *, show_snippets: bool) -> None:
+    """Run an FTS5 BM25 human-readable query including deprecated entries."""
+    with context.resolve_store() as store:
+        decisions_with_liveness = store.get_decisions_with_liveness()
+        constraints_with_liveness = store.get_constraints_with_liveness()
+        all_decisions = [decision for decision, _ in decisions_with_liveness]
+        all_constraints = [constraint for constraint, _ in constraints_with_liveness]
+        deprecated_decision_ids = {
+            decision.id for decision, status in decisions_with_liveness if status is not None
+        }
+        deprecated_constraint_ids = {
+            constraint.id for constraint, status in constraints_with_liveness if status is not None
+        }
+        search_result = search_entries(
+            all_decisions,
+            all_constraints,
+            terms,
+            deprecated_decision_ids=deprecated_decision_ids,
+            deprecated_constraint_ids=deprecated_constraint_ids,
+        )
+        decision_successors = store.get_successor_map(
+            "decision", [match.entry.id for match in search_result.decisions]
+        )
+        constraint_successors = store.get_successor_map(
+            "constraint", [match.entry.id for match in search_result.constraints]
+        )
+
+    raw_query = " ".join(terms)
+    display_terms = (
+        ", ".join(search_result.normalized_terms) if search_result.normalized_terms else raw_query
+    )
+    typer.echo(
+        f"[mementic: {len(search_result.constraints)} constraints, "
+        f"{len(search_result.decisions)} decisions | {display_terms}]"
+    )
+
+    from mementic.cli.views import SUPERSEDED_HEADER, format_successor_cell
+    from mementic.console import (
+        COLOR_DIM,
+        COLOR_HEADER,
+        COLOR_ID,
+        COLOR_WARN,
+        console,
+        escape,
+        panel,
+        table,
+        text,
+    )
+
+    if search_result.all_stop_words:
+        console.print(text(_STOP_WORDS_HINT))
+        return
+
+    panel_lines: list[Any] = []
+    if search_result.decisions:
+        decisions_table = table(
+            show_header=bool(decision_successors) or show_snippets,
+            show_edge=False,
+            padding=(0, 1),
+        )
+        decisions_table.add_column("ID", style=COLOR_ID)
+        decisions_table.add_column("Title")
+        if show_snippets:
+            decisions_table.add_column("Match", style=COLOR_DIM)
+        if decision_successors:
+            decisions_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN)
+        for decision_match in search_result.decisions:
+            decision = decision_match.entry
+            row = [escape(decision.id), escape(decision.title)]
+            if show_snippets:
+                row.append(escape(decision_match.snippet))
+            if decision_successors:
+                successors = decision_successors.get(decision.id, [])
+                row.append(escape(format_successor_cell(successors)))
+            decisions_table.add_row(*row)
+        panel_lines.append(
+            text(f"[{COLOR_HEADER} bold]Decisions ({len(search_result.decisions)})[/]")
+        )
+        panel_lines.append(decisions_table)
+
+    if search_result.constraints:
+        if panel_lines:
+            panel_lines.append(text(""))
+        constraints_table = table(
+            show_header=bool(constraint_successors) or show_snippets,
+            show_edge=False,
+            padding=(0, 1),
+        )
+        constraints_table.add_column("ID", style=COLOR_ID)
+        constraints_table.add_column("Description")
+        if show_snippets:
+            constraints_table.add_column("Match", style=COLOR_DIM)
+        if constraint_successors:
+            constraints_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN)
+        for constraint_match in search_result.constraints:
+            constraint = constraint_match.entry
+            row = [escape(constraint.id), escape(constraint.description)]
+            if show_snippets:
+                row.append(escape(constraint_match.snippet))
+            if constraint_successors:
+                successors = constraint_successors.get(constraint.id, [])
+                row.append(escape(format_successor_cell(successors)))
+            constraints_table.add_row(*row)
+        panel_lines.append(
+            text(f"[{COLOR_HEADER} bold]Constraints ({len(search_result.constraints)})[/]")
+        )
+        panel_lines.append(constraints_table)
+
+    if not panel_lines:
+        console.print(text(f'No matches for "{escape(raw_query)}".'))
+        return
+    console.print(panel(*panel_lines, title=f'Search: "{escape(raw_query)}"'))
+
+
+def _run_query(
+    terms: list[str],
+    *,
+    max_tokens: int | None = None,
+    json_output: bool = False,
+    compact: bool = False,
+    include_deprecated: bool = True,
+    show_snippets: bool = True,
+) -> None:
+    """Dispatch a query across JSON, compact pack, and human search modes."""
+    _validate_max_tokens(max_tokens)
+    if json_output or compact or not include_deprecated:
+        _run_pack_query(
+            terms,
+            max_tokens=max_tokens,
+            json_output=json_output,
+            compact=compact,
+        )
+        return
+    _run_human_search(terms, show_snippets=show_snippets)
+
+
+@query_app.command(name="_query", hidden=True)
+def _query(
+    terms: list[str] = typer.Argument(
+        ..., help="Search terms or natural-language question (e.g. 'how do we handle auth')"
+    ),
+    max_tokens: int | None = typer.Option(
+        None,
+        "--max-tokens",
+        help="Total token budget for the pack; overrides both section budgets proportionally",
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Output as JSON"),
+    compact: bool = typer.Option(
+        False,
+        "--compact",
+        "-c",
+        help="Agent-friendly output: summary line plus undecorated pack text",
+    ),
+) -> None:
+    """Search constraints and decisions by natural-language question or keywords."""
+    _run_query(
+        terms,
+        max_tokens=max_tokens,
+        json_output=json_output,
+        compact=compact,
+        include_deprecated=True,
+        show_snippets=True,
+    )
+
+
+@query_app.command(hidden=True)
+def keywords(
+    keywords: list[str] = typer.Argument(
+        ..., help="Keywords for matching (e.g. auth login session pydantic)"
+    ),
+    max_tokens: int | None = typer.Option(
+        None,
+        "--max-tokens",
+        help="Total token budget for the pack; overrides both section budgets proportionally",
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Output as JSON"),
+    compact: bool = typer.Option(
+        False,
+        "--compact",
+        "-c",
+        help="Agent-friendly output: summary line plus undecorated pack text",
+    ),
+) -> None:
+    """Return ranked context pack of constraints and decisions matched by keywords."""
+    _run_query(
+        keywords,
+        max_tokens=max_tokens,
+        json_output=json_output,
+        compact=compact,
+        include_deprecated=False,
+        show_snippets=False,
     )
 
 
@@ -182,95 +392,17 @@ def file(
     console.print(panel(markdown(evolution_text), title=f"File history: {escape(canonical_path)}"))
 
 
-@query_app.command()
+@query_app.command(hidden=True)
 def search(
-    term: str = typer.Argument(..., help="Search term for titles, rationales, and descriptions"),
+    terms: list[str] = typer.Argument(
+        ..., help="Search terms for titles, rationales, and descriptions"
+    ),
 ) -> None:
     """Full-text search across decisions and constraints.
 
     Deprecated entries stay searchable.
     """
-    from mementic.cli.views import SUPERSEDED_HEADER, format_successor_cell
-    from mementic.console import (
-        COLOR_HEADER,
-        COLOR_ID,
-        COLOR_WARN,
-        console,
-        escape,
-        panel,
-        table,
-        text,
-    )
-
-    needle = term.lower()
-    with context.resolve_store() as store:
-        all_decisions = store.get_all_decisions()
-        all_constraints = store.get_all_constraints()
-        matching_decisions = [
-            decision
-            for decision in all_decisions
-            if needle in decision.title.lower() or needle in decision.rationale.lower()
-        ]
-        matching_constraints = [
-            constraint for constraint in all_constraints if needle in constraint.description.lower()
-        ]
-        decision_successors = store.get_successor_map(
-            "decision", [decision.id for decision in matching_decisions]
-        )
-        constraint_successors = store.get_successor_map(
-            "constraint", [constraint.id for constraint in matching_constraints]
-        )
-
-    panel_lines: list = []
-    if matching_decisions:
-        decisions_table = table(
-            show_header=bool(decision_successors),
-            show_edge=False,
-            padding=(0, 1),
-        )
-        decisions_table.add_column("ID", style=COLOR_ID)
-        decisions_table.add_column("Title")
-        if decision_successors:
-            decisions_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN)
-        for decision in matching_decisions:
-            row = [escape(decision.id), escape(decision.title)]
-            if decision_successors:
-                successors = decision_successors.get(decision.id, [])
-                row.append(escape(format_successor_cell(successors)))
-            decisions_table.add_row(*row)
-        panel_lines.append(text(f"[{COLOR_HEADER} bold]Decisions ({len(matching_decisions)})[/]"))
-        panel_lines.append(decisions_table)
-    if matching_constraints:
-        if panel_lines:
-            panel_lines.append(text(""))
-        constraints_table = table(
-            show_header=bool(constraint_successors),
-            show_edge=False,
-            padding=(0, 1),
-        )
-        constraints_table.add_column("ID", style=COLOR_ID)
-        constraints_table.add_column("Description")
-        if constraint_successors:
-            constraints_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN)
-        for constraint in matching_constraints:
-            row = [escape(constraint.id), escape(constraint.description)]
-            if constraint_successors:
-                successors = constraint_successors.get(constraint.id, [])
-                row.append(escape(format_successor_cell(successors)))
-            constraints_table.add_row(*row)
-        panel_lines.append(
-            text(f"[{COLOR_HEADER} bold]Constraints ({len(matching_constraints)})[/]")
-        )
-        panel_lines.append(constraints_table)
-
-    typer.echo(
-        f"[mementic: {len(matching_constraints)} constraints, "
-        f"{len(matching_decisions)} decisions | {term}]"
-    )
-    if not panel_lines:
-        console.print(text(f'No matches for "{escape(term)}".'))
-        return
-    console.print(panel(*panel_lines, title=f'Search: "{escape(term)}"'))
+    _run_query(terms, include_deprecated=True, show_snippets=False)
 
 
 @query_app.command()

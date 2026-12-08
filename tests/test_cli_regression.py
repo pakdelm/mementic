@@ -122,10 +122,13 @@ def test_add_help_lists_subcommands(subcommand: str) -> None:
     assert subcommand in _text(result)
 
 
-@pytest.mark.parametrize("subcommand", ["keywords", "file", "files", "search", "stats"])
+@pytest.mark.parametrize("subcommand", ["file", "files", "stats"])
 def test_query_help_lists_subcommands(subcommand: str) -> None:
     result = _ok("query", "--help")
-    assert subcommand in _text(result)
+    output = _text(result)
+    assert subcommand in output
+    for hidden in ("keywords", "search", "_query"):
+        assert hidden not in output
 
 
 @pytest.mark.parametrize("subcommand", ["decisions", "constraints", "entities"])
@@ -1209,3 +1212,57 @@ def test_history_split_and_transitive_chain_renders_trail_and_rows(
         ("a", "c", "r2"),
         ("b", "d", "r3"),
     }
+
+
+def test_query_direct_porter_stemming_and_empty_unrelated(project_dir: Path) -> None:
+    """Direct query supports Porter stemming, compact titles, deterministic order, and empty results."""
+    _ok(
+        "add",
+        "decision",
+        "Redis Caching Layer",
+        "-r",
+        "We decided to cache session payloads in Redis for low latency",
+    )
+    _ok(
+        "add",
+        "decision",
+        "Cache Invalidation Policy",
+        "-r",
+        "Explicit decision to invalidate cached keys on write",
+    )
+    cache_file = project_dir / "src" / "cache.py"
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text("# cache module\n", encoding="utf-8")
+    _ok(
+        "add",
+        "constraint",
+        "Never cache secrets in plaintext",
+        "-e",
+        "src/cache.py",
+    )
+
+    stem_cache = _text(_ok("query", "-c", "caching"))
+    assert stem_cache.count("[mementic:") == 1
+    assert "- Redis Caching Layer:" in stem_cache
+    assert "- Cache Invalidation Policy:" in stem_cache
+    assert "never-cache-secrets-in-plaintext" in stem_cache
+
+    stem_decide = _text(_ok("query", "-c", "decide"))
+    assert "redis-caching-layer" in stem_decide
+
+    stem_decisions = _text(_ok("query", "-c", "decisions"))
+    assert "cache-invalidation-policy" in stem_decisions
+
+    # Deterministic ordering across repeated runs.
+    repeat = _text(_ok("query", "-c", "caching"))
+    assert repeat == stem_cache
+
+    # Clean empty result on unrelated query.
+    unrelated = _text(_ok("query", "zzqxv", "wblrmp"))
+    assert unrelated.count("[mementic:") == 1
+    assert 'No matches for "zzqxv wblrmp".' in unrelated
+    assert "redis-caching-layer" not in unrelated
+
+    # Hidden aliases remain functional.
+    assert "redis-caching-layer" in _text(_ok("query", "keywords", "caching", "-c"))
+    assert "redis-caching-layer" in _text(_ok("query", "search", "caching"))

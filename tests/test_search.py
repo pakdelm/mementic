@@ -1,0 +1,282 @@
+"""Unit and performance tests for the FTS5 BM25 retrieval engine."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from mementic.context import (
+    RELATIVE_SCORE_CUTOFF,
+    STOP_WORDS,
+    SearchMatch,
+    SearchResult,
+    normalize_query_terms,
+    search_entries,
+)
+from mementic.models import Constraint, Decision
+
+
+def _decision(
+    entry_id: str,
+    title: str,
+    rationale: str = "",
+    created_at: str = "2026-01-01T00:00:00+00:00",
+) -> Decision:
+    return Decision(
+        id=entry_id,
+        title=title,
+        rationale=rationale,
+        created_at=created_at,
+    )
+
+
+def _constraint(
+    entry_id: str,
+    description: str,
+    created_at: str = "2026-01-01T00:00:00+00:00",
+) -> Constraint:
+    return Constraint(
+        id=entry_id,
+        description=description,
+        created_at=created_at,
+    )
+
+
+def test_porter_stemming_matches_morphological_variants() -> None:
+    decisions = [
+        _decision("d-cache", "Enable response caching", "Reduces repeated disk reads."),
+        _decision("d-decide", "Team decided on flat tables", "Simplifies storage."),
+        _decision("d-decisions", "Record architectural decisions", "Keeps history auditable."),
+        _decision("d-other", "Use ruff for linting", "Fast Python linter."),
+    ]
+
+    cache_result = search_entries(decisions, [], ["cache"])
+    assert [m.entry.id for m in cache_result.decisions] == ["d-cache"]
+
+    decide_result = search_entries(decisions, [], ["decide"])
+    assert [m.entry.id for m in decide_result.decisions] == ["d-decide"]
+
+    decision_result = search_entries(decisions, [], ["decision"])
+    assert [m.entry.id for m in decision_result.decisions] == ["d-decisions"]
+
+
+def test_bm25_column_weights_title_over_description_over_rationale() -> None:
+    filler = [
+        _decision(f"d-filler-{i}", f"Unrelated topic {i}", f"Background details {i}")
+        for i in range(10)
+    ]
+    decisions = [
+        *filler,
+        _decision("d-title", "walmode storage", "alpha beta"),
+        _decision("d-rationale", "alpha beta", "walmode storage"),
+    ]
+    constraints = [
+        _constraint("c-desc", "walmode storage alpha beta"),
+    ]
+
+    result = search_entries(decisions, constraints, ["walmode"])
+
+    scores = {
+        **{m.entry.id: m.score for m in result.decisions},
+        **{m.entry.id: m.score for m in result.constraints},
+    }
+    assert scores["d-title"] > scores["c-desc"] > scores["d-rationale"]
+    assert [m.entry.id for m in result.decisions] == ["d-title", "d-rationale"]
+
+
+def test_stop_words_stripped_from_natural_question() -> None:
+    normalized = normalize_query_terms(["what did we decide on sqlite"])
+    assert normalized == ["decide", "sqlite"]
+
+    decisions = [
+        _decision("d-sqlite", "Use SQLite for local storage", "Zero external daemon required."),
+        _decision("d-other", "Use ruff for formatting", "Consistent style."),
+    ]
+    result = search_entries(decisions, [], ["what did we decide on sqlite"])
+
+    assert result.normalized_terms == ["decide", "sqlite"]
+    assert result.all_stop_words is False
+    assert [m.entry.id for m in result.decisions] == ["d-sqlite"]
+
+
+def test_all_stop_words_returns_clean_empty_with_flag() -> None:
+    decisions = [
+        _decision("d-1", "What did we do on the database", "Some rationale."),
+    ]
+    constraints = [
+        _constraint("c-1", "Never mutate graph on read."),
+    ]
+
+    result = search_entries(decisions, constraints, ["what did we do on the"])
+
+    assert result.decisions == []
+    assert result.constraints == []
+    assert result.normalized_terms == []
+    assert result.all_stop_words is True
+
+
+def test_empty_or_whitespace_query_returns_empty_without_stop_word_flag() -> None:
+    decisions = [_decision("d-1", "Use SQLite", "Embedded store.")]
+
+    empty_result = search_entries(decisions, [], [])
+    assert empty_result == SearchResult(
+        constraints=[],
+        decisions=[],
+        normalized_terms=[],
+        all_stop_words=False,
+    )
+
+    whitespace_result = search_entries(decisions, [], ["   ", "\t"])
+    assert whitespace_result == SearchResult(
+        constraints=[],
+        decisions=[],
+        normalized_terms=[],
+        all_stop_words=False,
+    )
+
+
+def test_relative_cutoff_drops_weak_tail_noise() -> None:
+    strong = _decision(
+        "d-strong",
+        "SQLite walmode storage",
+        "Enable walmode for concurrent SQLite storage readers.",
+    )
+    weak_noise = [
+        _decision(f"d-noise-{i}", f"General storage note {i}", f"Routine storage detail {i}.")
+        for i in range(15)
+    ]
+
+    result = search_entries(
+        [strong, *weak_noise],
+        [],
+        ["sqlite", "walmode", "storage"],
+        relative_cutoff=RELATIVE_SCORE_CUTOFF,
+    )
+
+    assert [m.entry.id for m in result.decisions] == ["d-strong"]
+
+
+def test_live_outranks_deprecated_at_equal_relevance() -> None:
+    live = _decision(
+        "d-live",
+        "Use SQLite FTS5",
+        "Fast stdlib full-text retrieval.",
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+    deprecated_newer = _decision(
+        "d-deprecated",
+        "Use SQLite FTS5",
+        "Fast stdlib full-text retrieval.",
+        created_at="2026-06-01T00:00:00+00:00",
+    )
+
+    result = search_entries(
+        [deprecated_newer, live],
+        [],
+        ["sqlite", "fts5"],
+        deprecated_decision_ids={"d-deprecated"},
+    )
+
+    assert [m.entry.id for m in result.decisions] == ["d-live", "d-deprecated"]
+    assert result.decisions[0].is_deprecated is False
+    assert result.decisions[1].is_deprecated is True
+
+
+def test_deterministic_tie_break_recency_then_id() -> None:
+    older = _decision(
+        "d-a-older",
+        "Use SQLite FTS5",
+        "Identical text.",
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+    newer_b = _decision(
+        "d-b-newer",
+        "Use SQLite FTS5",
+        "Identical text.",
+        created_at="2026-03-01T00:00:00+00:00",
+    )
+    newer_a = _decision(
+        "d-a-newer",
+        "Use SQLite FTS5",
+        "Identical text.",
+        created_at="2026-03-01T00:00:00+00:00",
+    )
+
+    result = search_entries([older, newer_b, newer_a], [], ["sqlite", "fts5"])
+
+    assert [m.entry.id for m in result.decisions] == [
+        "d-a-newer",
+        "d-b-newer",
+        "d-a-older",
+    ]
+
+
+@pytest.mark.parametrize(
+    "raw_query",
+    [
+        ["sqlite?"],
+        ['"sqlite"'],
+        ["fts5-bm25"],
+        ["mementic/context/search.py"],
+        ["NOT sqlite"],
+        ["sqlite NEAR fts5"],
+        ["sqlite*"],
+        ["title:sqlite"],
+        ["?\"'-/*:"],
+    ],
+)
+def test_fts5_special_characters_do_not_raise(raw_query: list[str]) -> None:
+    decisions = [
+        _decision("d-1", "Use SQLite FTS5 BM25", "Lives in mementic/context/search.py."),
+    ]
+    result = search_entries(decisions, [], raw_query)
+    assert isinstance(result, SearchResult)
+
+
+def test_2000_entries_under_300ms() -> None:
+    decisions = [
+        _decision(
+            f"d-{i:04d}",
+            f"Architectural decision {i} on storage and indexing",
+            f"Rationale {i} discussing sqlite fts5 performance and schema stability.",
+            created_at=f"2026-01-{(i % 28) + 1:02d}T00:00:00+00:00",
+        )
+        for i in range(1000)
+    ]
+    constraints = [
+        _constraint(
+            f"c-{i:04d}",
+            f"Constraint {i} enforcing deterministic retrieval for module_{i % 20}.py",
+            created_at=f"2026-01-{(i % 28) + 1:02d}T00:00:00+00:00",
+        )
+        for i in range(1000)
+    ]
+
+    start = time.perf_counter()
+    result = search_entries(
+        decisions,
+        constraints,
+        ["sqlite", "fts5", "deterministic", "retrieval"],
+    )
+    elapsed = time.perf_counter() - start
+
+    assert elapsed < 0.3, f"2,000-entry search took {elapsed:.3f}s (budget < 0.300s)"
+    assert result.decisions
+    assert result.constraints
+
+
+def test_normalize_query_terms_deduplicates_preserving_order() -> None:
+    assert normalize_query_terms(["SQLite", "cache", "sqlite", "the", "CACHE"]) == [
+        "sqlite",
+        "cache",
+    ]
+    assert "what" in STOP_WORDS
+
+
+def test_search_dataclasses_are_keyword_only() -> None:
+    decision = _decision("d-1", "Title", "Rationale")
+    with pytest.raises(TypeError):
+        SearchMatch(decision, 1.0)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        SearchResult([], [], [])  # type: ignore[misc]
