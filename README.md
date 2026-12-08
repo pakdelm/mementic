@@ -61,7 +61,7 @@ mementic init
 #    mementic add constraint "Services must be stateless" --entity src/services.py
 
 # 3. Before a coding task, ask what rules apply here
-mementic query keywords auth rate limit session
+mementic query auth rate limit session
 
 # 4. See what happened
 mementic log
@@ -144,13 +144,12 @@ The commands agents need:
 
 | Action | Command |
 |---|---|
-| Load context before a task | `mementic query keywords kw1 kw2 ...` |
+| Load context before a task | `mementic query <topic or question>` |
 | Check what affects a file | `mementic query file path/to/file.py` |
 | Check what affects several files at once | `mementic query files path/a.py path/b.py ...` |
 | Record a decision | `mementic add decision TITLE --rationale "..."` |
 | Record a constraint | `mementic add constraint DESC --entity PATH` |
 | Deprecate outdated rules | `mementic deprecate ID1 ID2 ... --reason "reason"` |
-| Search the graph | `mementic query search <term>` |
 | Trace why an entry was deprecated | `mementic history <id>` |
 | List rules bound to changed files | `mementic check [--base REF] [--decisions]` |
 
@@ -160,7 +159,7 @@ found by `query file`. `--rationale` is required on `add decision`: it is the
 justification text the context pack shows later. The short forms are `-e` and
 `-r`, except on `deprecate`, where `-r` means `--reason`.
 
-`query keywords` and `query file` both take `--json` for scripts and `--compact`
+`mementic query` and `query file` both take `--json` for scripts and `--compact`
 (`-c`) for plain text. `query files` takes `--compact` (`-c`) and
 `--max-tokens N` for the merged trace budget; it has no `--json` or `--prefix`.
 Compact output is the `[mementic: ...]` echo line plus the pack text with no
@@ -186,7 +185,7 @@ architectural claims. Messages that trigger none of those (acknowledgements,
 ops commands, meta discussion) need no query.
 
 1. **Query.** Before the first file read, search, or code decision of a task,
-   run `mementic query keywords -c <5-8 narrow terms>`. Query again
+   run `mementic query -c <topic or question>`. Query again
    when the task shifts to a new module, domain, or file area, after recording
    an entry, and after context compaction. Echo the `[mementic: ...]` summary
    line verbatim; it is the auditable trace of what mementic contributed.
@@ -265,10 +264,9 @@ If any of that sounds like fun to fix, contributions are welcome. See
 |---|---|
 | `mementic --version` | Print the installed package version and exit |
 | `mementic init [--graph-only]` | Create `.mementic/graph.db` when missing (idempotent) and create or update the AGENTS.md enforcement section; `--graph-only` skips the AGENTS.md sync |
-| `mementic query keywords <kw...> [--json] [-c/--compact]` | Get ranked context for a task |
+| `mementic query [-c/--compact] [--json] <topic or question>` | Get ranked context for a task (FTS5 BM25 search; `query keywords` and `query search` remain as hidden aliases) |
 | `mementic query file <path> [--prefix] [--json] [-c/--compact]` | Constraints and decisions for a file (exact match by default) |
 | `mementic query files <path...> [--max-tokens N] [-c/--compact]` | Merged constraints and decisions for several files (no `--json` or `--prefix`) |
-| `mementic query search <term>` | Full text search of the graph |
 | `mementic query stats` | Store statistics |
 | `mementic add decision <title> --rationale TEXT [--entity PATH]` | Record a decision (duplicates resolved automatically) |
 | `mementic add constraint <desc> --entity PATH` | Record a constraint (duplicates resolved automatically) |
@@ -294,8 +292,8 @@ Everything lives in one SQLite file at `.mementic/graph.db`, schema v5
 
 There is no status column. An entry is dead when a `deprecations` row for it is
 newer than its `created_at`, which means a slug that is added again comes back to
-life on its own. Liveness is computed at query time, so packs and keyword queries
-skip tombstones without any cleanup scan.
+life on its own. Liveness is computed at query time, so context packs skip
+tombstones without any cleanup scan.
 
 ## Contributing
 
