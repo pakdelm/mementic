@@ -20,6 +20,7 @@ from mementic.context import (
     document_frequencies,
     drop_dead_path_entries,
     format_constraint_line,
+    format_context_pack_json,
     format_evolution,
     format_file_history_json,
     format_merged_history,
@@ -190,7 +191,7 @@ class TestFormatContextPack:
         assert "### Constraints (MUST follow)" in output
         assert "- All I/O must be async (#c-001)" in output
         assert "### Relevant Decisions" in output
-        assert "- Better performance (#d-001)" in output
+        assert "- Use async: Better performance (#d-001)" in output
 
     def test_with_empty_lists(self) -> None:
         output: str = _render_pack(
@@ -218,7 +219,7 @@ class TestFormatContextPack:
         assert "### Constraints (MUST follow)" in output
         assert "_None_" in output  # No constraints
         assert "### Relevant Decisions" in output
-        assert "- Better performance (#d-001)" in output
+        assert "- Use pydantic: Better performance (#d-001)" in output
 
     def test_with_only_constraints(self) -> None:
         constraints = [make_constraint(description="Must use type hints")]
@@ -260,8 +261,8 @@ class TestFormatContextPack:
         assert "enforced by" not in output
         assert "- A test rule (#c-001)" in output
 
-    def test_compact_format_no_decision_title_date(self) -> None:
-        """Compact decision format drops title and date."""
+    def test_compact_format_includes_title_drops_date(self) -> None:
+        """Compact decision format includes title alongside rationale and drops date."""
         decisions = [make_decision(title="Pick DB", rationale="Chose PostgreSQL")]
         output = _render_pack(
             decisions,
@@ -270,9 +271,8 @@ class TestFormatContextPack:
             max_decision_tokens=CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
         )
 
-        assert "Pick DB" not in output
         assert "2024-01-01" not in output
-        assert "- Chose PostgreSQL (#d-001)" in output
+        assert "- Pick DB: Chose PostgreSQL (#d-001)" in output
 
     def test_multiple_items(self) -> None:
         decisions = [
@@ -292,8 +292,8 @@ class TestFormatContextPack:
 
         assert "- Constraint 1 (#c-1)" in output
         assert "- Constraint 2 (#c-2)" in output
-        assert "- First decision (#d-1)" in output
-        assert "- Second decision (#d-2)" in output
+        assert "- Use async: First decision (#d-1)" in output
+        assert "- Use async: Second decision (#d-2)" in output
 
     def test_omission_note_constraints(self) -> None:
         """When constraints are truncated, an omission note is shown."""
@@ -575,13 +575,47 @@ class TestCompactConstraintLine:
 
 class TestCompactDecisionLine:
     def test_format(self) -> None:
-        d_obj = make_decision(id="d-1", rationale="Use async")
+        d_obj = make_decision(id="d-1", title="Use async", rationale="Better performance")
         line = _compact_decision_line(d_obj)
-        assert line == "- Use async (#d-1)"
+        assert line == "- Use async: Better performance (#d-1)"
 
-    def test_no_title(self) -> None:
-        d_obj = make_decision(id="d-1", title="Some Title", rationale="Reason")
-        assert "Some Title" not in _compact_decision_line(d_obj)
+    def test_empty_title_falls_back_to_rationale_only(self) -> None:
+        d_obj = make_decision(id="d-1", title="   ", rationale="Reason")
+        assert _compact_decision_line(d_obj) == "- Reason (#d-1)"
+
+    def test_includes_title_and_preserves_id_citation(self) -> None:
+        d_obj = make_decision(
+            id="d-cache",
+            title="Use Redis cache",
+            rationale="Sub-millisecond reads",
+            paths=["mementic/cache.py"],
+        )
+        line = _compact_decision_line(d_obj)
+        assert (
+            line
+            == "- Use Redis cache: Sub-millisecond reads (#d-cache, affects: mementic/cache.py)"
+        )
+
+    def test_title_counted_in_token_budget(self) -> None:
+        short_rationale = "Fast."
+        long_title = "Cache " + "architecture " * 30
+        d_long = make_decision(id="d-long", title=long_title, rationale=short_rationale)
+        d_short = make_decision(id="d-short", title="Cache", rationale=short_rationale)
+        short_tokens = estimate_tokens(_compact_decision_line(d_short))
+        long_tokens = estimate_tokens(_compact_decision_line(d_long))
+        assert long_tokens > short_tokens
+
+        # Budget fits d_short (plus rationale-only length of d_long) but not d_long with its title.
+        result = build_pack(
+            [d_long, d_short],
+            [],
+            max_constraint_tokens=500,
+            max_decision_tokens=short_tokens + 2,
+            keywords=["cache"],
+        )
+        assert [d.id for d in result.decisions] == ["d-short"]
+        assert result.stats.matched_decisions == 2
+        assert result.stats.shown_decisions == 1
 
 
 class TestCompactEvolutionLine:
@@ -1061,6 +1095,9 @@ class TestFormatContextPackKeywordRanking:
             make_constraint(id="c-auth", description="validate all auth tokens"),
             make_constraint(id="c-csrf", description="validate csrf tokens for forms"),
             make_constraint(id="c-style", description="use snake_case for variables"),
+            make_constraint(id="c-log", description="emit structured json logs"),
+            make_constraint(id="c-db", description="run migrations before startup"),
+            make_constraint(id="c-net", description="set explicit http timeouts"),
         ]
         task_keywords = ["auth", "token"]
         output = _render_pack(
@@ -1074,7 +1111,7 @@ class TestFormatContextPackKeywordRanking:
         assert "#c-style" not in output
 
     def test_distinct_constraint_not_crowded_out(self) -> None:
-        """With IDF scoring, a distinct constraint outranks near-duplicates."""
+        """With BM25 IDF scoring, a distinct constraint outranks near-duplicates."""
         constraints = [
             make_constraint(
                 id="c-hints-1",
@@ -1088,6 +1125,9 @@ class TestFormatContextPackKeywordRanking:
                 id="c-distinct",
                 description="validate csrf tokens in middleware",
             ),
+            make_constraint(id="c-log", description="emit structured json logs"),
+            make_constraint(id="c-db", description="run migrations before startup"),
+            make_constraint(id="c-net", description="set explicit http timeouts"),
         ]
         task_keywords = ["type", "hints", "function", "csrf", "token", "middleware"]
         output = _render_pack(
@@ -1121,6 +1161,105 @@ class TestFormatContextPackKeywordRanking:
         )
         # Newer constraint should appear first (recency ranking)
         assert output.index("c-new") < output.index("c-old")
+
+    def test_porter_stemming_and_stop_words_in_pack(self) -> None:
+        """Natural question matches stemmed decision and normalizes header terms."""
+        cache_decision = make_decision(
+            id="d-cache",
+            title="Cache responses in memory",
+            rationale="Avoid repeated disk reads",
+        )
+        unrelated = make_decision(
+            id="d-other",
+            title="Use SQLite",
+            rationale="Zero external server dependency",
+        )
+        result = build_pack(
+            [cache_decision, unrelated],
+            [],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["what did we decide on caching"],
+        )
+        assert result.all_stop_words is False
+        assert result.normalized_terms == ["decide", "caching"]
+        assert [d.id for d in result.decisions] == ["d-cache"]
+        assert (
+            "## Architectural Context for: [decide, caching] - shown 1 of 1 matched" in result.text
+        )
+        assert "- Cache responses in memory: Avoid repeated disk reads (#d-cache)" in result.text
+
+    def test_all_stop_words_returns_clean_empty_with_hint(self) -> None:
+        """Stop-word-only queries return empty results with an actionable hint."""
+        decisions = [make_decision(id="d-1", title="Use async", rationale="Better performance")]
+        constraints = [make_constraint(id="c-1", description="All I/O must be async")]
+        result = build_pack(
+            decisions,
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["what", "is", "the", "of"],
+        )
+        assert result.all_stop_words is True
+        assert result.normalized_terms == []
+        assert result.constraints == []
+        assert result.decisions == []
+        assert result.stats.matched_constraints == 0
+        assert result.stats.shown_constraints == 0
+        assert result.stats.matched_decisions == 0
+        assert result.stats.shown_decisions == 0
+        assert (
+            "_No searchable terms left after removing common stop words. "
+            "Try specific topic keywords._"
+        ) in result.text
+
+    def test_relevance_cutoff_drops_weak_matches(self) -> None:
+        """Entries scoring below the relative cutoff are excluded cleanly."""
+        strong = make_decision(
+            id="d-strong",
+            title="Argon2 password hashing",
+            rationale="Use argon2id for password storage and key derivation",
+        )
+        weak = make_decision(
+            id="d-weak",
+            title="Logging format",
+            rationale="Ensure storage logs omit sensitive fields",
+        )
+        fillers = [
+            make_decision(
+                id=f"d-fill-{i}",
+                title=f"Storage layout {i}",
+                rationale=f"Store metadata in storage directory {i}",
+            )
+            for i in range(6)
+        ]
+        result = build_pack(
+            [strong, weak, *fillers],
+            [],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2", "storage"],
+        )
+        assert [d.id for d in result.decisions] == ["d-strong"]
+        assert "#d-weak" not in result.text
+
+    def test_json_summary_uses_normalized_terms(self) -> None:
+        """format_context_pack_json uses normalized_terms in its summary string."""
+        decision = make_decision(
+            id="d-cache",
+            title="Cache responses",
+            rationale="Faster lookups",
+        )
+        data = format_context_pack_json(
+            [decision],
+            [],
+            keywords=["what did we decide on caching"],
+            base_dir=Path(__file__).resolve().parent.parent,
+        )
+        assert "[decide, caching]" in data["summary"]
+        assert (
+            "0 of 0 constraints, 1 of 1 decisions matched for [decide, caching]" == data["summary"]
+        )
 
 
 class TestDropDeadPathEntries:
@@ -1409,14 +1548,13 @@ class TestPackSurface:
     def test_header_reflects_truncation(self) -> None:
         result = self._keyword_pack(budget=40)
         text = str(result.text)
-        # The min-shown floor keeps a third item even though it overflows
-        # the tiny budget (Spec 30 review).
-        assert "- shown 3 of 5 matched" in text
+        # Each constraint line is 15 tokens; budget=40 fits 2 without a forced floor.
+        assert "- shown 2 of 5 matched" in text
 
     def test_truncation_marker_when_items_cut(self) -> None:
         result = self._keyword_pack(budget=40)
         text = str(result.text)
-        assert "+2 more below threshold - refine keywords or raise --max-tokens" in text
+        assert "+3 more below threshold - refine keywords or raise --max-tokens" in text
 
     def test_no_marker_when_everything_shown(self) -> None:
         result = self._keyword_pack(budget=9999)
@@ -1465,14 +1603,14 @@ class TestPackSurface:
     def test_stats_counts_are_consistent(self) -> None:
         result = self._keyword_pack(budget=40)
         stats = result.stats
-        assert stats.shown_constraints == 3
+        assert stats.shown_constraints == 2
         assert stats.matched_constraints == 5
         assert stats.shown_decisions == 0
         assert stats.matched_decisions == 0
 
 
 class TestTruncateFloorAndBackfill:
-    """One long top-ranked line must never starve a matched section."""
+    """Budget is enforced strictly with backfill and no forced per-section floor."""
 
     def _pack(
         self,
@@ -1495,9 +1633,8 @@ class TestTruncateFloorAndBackfill:
     def _tok(entry: Constraint) -> int:
         return estimate_tokens(_compact_constraint_line(entry))
 
-    def test_floor_shows_three_with_huge_lines_and_tiny_budget(self) -> None:
-        """Dozens matched + one-line-per-item budget -> still >=3 shown,
-        and the marker equals matched - shown."""
+    def test_no_forced_floor_when_budget_too_small(self) -> None:
+        """Tiny budget does not force 3 entries and emits +<N> more below threshold."""
         constraints = [
             make_constraint(
                 id=f"c-{i}",
@@ -1507,16 +1644,19 @@ class TestTruncateFloorAndBackfill:
         ]
         result = self._pack(constraints, budget=10)
         assert result.stats.matched_constraints == 6
-        assert result.stats.shown_constraints >= min(3, len(constraints))
-        shown = result.stats.shown_constraints
-        assert f"+{6 - shown} more below threshold" in str(result.text)
+        assert result.stats.shown_constraints == 0
+        assert result.constraints == []
+        assert "+6 more below threshold" in str(result.text)
 
-    def test_top_item_admitted_when_it_alone_exceeds_budget(self) -> None:
-        """Selected is never empty while ranked is non-empty."""
+    def test_single_overbudget_item_is_omitted_without_floor(self) -> None:
+        """A single item exceeding the budget is not forced into the pack."""
         huge = make_constraint(id="c-huge", description="argon2 " + "x" * 400)
         result = self._pack([huge], budget=1)
-        assert [c.id for c in result.constraints] == ["c-huge"]
-        assert "- shown 1 of 1 matched" in str(result.text)
+        assert result.constraints == []
+        assert result.stats.matched_constraints == 1
+        assert result.stats.shown_constraints == 0
+        assert "- shown 0 of 1 matched" in str(result.text)
+        assert "+1 more below threshold" in str(result.text)
 
     def test_backfill_continues_past_overlong_ranked_line(self) -> None:
         """An over-budget line is skipped, not a break: shorter lower-ranked

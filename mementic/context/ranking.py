@@ -14,7 +14,7 @@ from mementic.text import estimate_tokens
 FIELD_WEIGHT_TITLE: float = 3.0
 FIELD_WEIGHT_DESCRIPTION: float = 2.0
 FIELD_WEIGHT_RATIONALE: float = 1.0
-MIN_SHOWN_PER_SECTION: int = 3
+MIN_SHOWN_PER_SECTION: int = 0
 
 EntryT = TypeVar("EntryT", bound="Constraint | Decision")
 ItemT = TypeVar("ItemT", bound="Constraint | Decision")
@@ -185,7 +185,7 @@ def truncate_ranked(
     max_tokens: int,
     line_formatter: Callable[[Any], str],
 ) -> list[EntryT]:
-    """Select ranked items under a token budget with a floor and backfill.
+    """Select ranked items under a token budget with backfill.
 
     Args:
         ranked: Ranked ``(item, score)`` tuples.
@@ -197,10 +197,9 @@ def truncate_ranked(
     """
     selected: list[EntryT] = []
     tokens_used = 0
-    floor = min(len(ranked), MIN_SHOWN_PER_SECTION)
     for item, _score in ranked:
         line_tokens = estimate_tokens(line_formatter(item))
-        if tokens_used + line_tokens > max_tokens and len(selected) >= floor:
+        if tokens_used + line_tokens > max_tokens:
             continue
         selected.append(item)
         tokens_used += line_tokens

@@ -174,7 +174,7 @@ def format_context_pack_json(
     decision_label = f"{stats.shown_decisions} of {stats.matched_decisions}"
 
     if keywords:
-        keyword_summary = ", ".join(keywords)
+        keyword_summary = ", ".join(result.normalized_terms or keywords)
         summary = (
             f"{constraint_label} constraints, {decision_label} decisions "
             f"matched for [{keyword_summary}]"
