@@ -30,6 +30,14 @@ from mementic.context.render import (
     format_file_history_json,
     format_merged_history,
 )
+from mementic.context.search import (
+    RELATIVE_SCORE_CUTOFF,
+    STOP_WORDS,
+    SearchMatch,
+    SearchResult,
+    normalize_query_terms,
+    search_entries,
+)
 
 __all__ = [
     "CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS",
@@ -40,8 +48,12 @@ __all__ = [
     "FIELD_WEIGHT_RATIONALE",
     "FIELD_WEIGHT_TITLE",
     "MIN_SHOWN_PER_SECTION",
+    "RELATIVE_SCORE_CUTOFF",
+    "STOP_WORDS",
     "ContextPackResult",
     "ContextPackStats",
+    "SearchMatch",
+    "SearchResult",
     "build_context_pack",
     "document_frequencies",
     "drop_dead_path_entries",
@@ -52,8 +64,10 @@ __all__ = [
     "format_merged_history",
     "idf_weights",
     "keyword_idf_score",
+    "normalize_query_terms",
     "rank_and_truncate",
     "rank_keyword_section",
+    "search_entries",
     "split_pack_budget",
     "truncate_ranked",
 ]
