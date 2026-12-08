@@ -24,6 +24,9 @@ plus the role's adapter rules below, then launch with `invoke_subagent`:
   wakeup.
 - **No user prompts during autonomous runs:** `spec-lead`, `planner`, `implementer`,
   `reviewer`, and `integrator` must never call `ask_question`.
+- **Worktree retention:** Keep `spec-lead` subagents alive until after `integrator` finishes
+  (and for follow-up fixes); calling `manage_subagents(Action="kill")` deletes a
+  `Workspace: "share"` worktree.
 
 ## GitHub MCP Bindings
 
@@ -36,6 +39,13 @@ after checking the tool schema in `<appDataDir>/mcp/github/<name>.json`:
 
 ## Local Python / Mementic Commands
 
-In Linux sandboxes using `.venv-linux`, run project gates and mementic via
-`.venv-linux/bin/<tool>` or `UV_PROJECT_ENVIRONMENT=.venv-linux uv run --no-sync <tool>`.
-Always run `mementic` from `MAIN` (the primary repo root holding `.mementic/graph.db`).
+In Linux sandboxes using `.venv-linux` (`UV_PROJECT_ENVIRONMENT` is not persisted across
+shell sessions, and `Workspace: "share"` worktrees start without a virtualenv):
+
+- **In `MAIN` (for `mementic` only):** run `cd <MAIN> && .venv-linux/bin/mementic ...`
+  (or `UV_PROJECT_ENVIRONMENT=.venv-linux uv run --no-sync mementic ...`). Always run
+  `mementic` from `MAIN`, which holds `.mementic/graph.db`.
+- **In a `Workspace: "share"` worktree (`WT`):** during Phase 0 (`spec-lead` / `integrator`),
+  create the worktree's virtualenv with `UV_PROJECT_ENVIRONMENT=.venv-linux uv sync`
+  (not bare `uv sync`). Then run all project gates in `WT` via `.venv-linux/bin/<tool>` or
+  `UV_PROJECT_ENVIRONMENT=.venv-linux uv run --no-sync <tool>` (`pytest`, `ruff`, `mypy`).

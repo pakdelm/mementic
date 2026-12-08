@@ -2,6 +2,12 @@
 
 This is a Python project.
 
+## Agent Conventions & Orchestration
+
+- Project rules live in `.agents/rules/` (`python-style.md`, `testing.md`, `libraries.md`, `project-conventions.md`).
+- Autonomous spec delivery (`/ship`, `/integrate`, and the `orchestrator`/`spec-lead`/`planner`/`implementer`/`reviewer`/`integrator` roles) lives in `.agents/agents/` and `.agents/commands/`.
+- When running in Antigravity (`agy`), apply `.agent/rules/agy-adapters.md` for subagent definitions, workspace isolation, GitHub MCP bindings, and Linux `.venv-linux` commands.
+
 <!-- mementic:start -->
 ## Mementic Memory (HARD CONSTRAINT — ALWAYS ACTIVE)
 
