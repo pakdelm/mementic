@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from collections.abc import Generator
 from contextlib import nullcontext
 from pathlib import Path
@@ -1443,3 +1444,201 @@ class TestFormatSuccessorCell:
     def test_format_successor_cell_missing_label(self) -> None:
         """A successor whose row is gone renders id (missing)."""
         assert format_successor_cell([("gone", "")]) == "gone (missing)"
+
+
+class TestUnifiedQuery:
+    """Tests for unified ``mementic query <text...>`` routing and output modes."""
+
+    def test_direct_natural_question_and_loose_keywords(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Direct query handles both quoted natural questions and unquoted keywords."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            question = runner.invoke(app, ["query", "how do we handle auth"])
+            loose = runner.invoke(app, ["query", "auth", "jwt", "stateless"])
+
+        assert question.exit_code == 0, f"stderr: {question.stderr}"
+        q_out = _strip_ansi(question.stdout)
+        assert q_out.count("[mementic:") == 1
+        assert "[mementic: 0 constraints, 1 decisions | handle, auth]" in q_out
+        assert "use-jwt" in q_out
+
+        assert loose.exit_code == 0, f"stderr: {loose.stderr}"
+        l_out = _strip_ansi(loose.stdout)
+        assert l_out.count("[mementic:") == 1
+        assert "use-jwt" in l_out
+        assert "c-stateless" in l_out
+
+    def test_subcommand_routing_and_literal_file_escape(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Subcommands route normally; -- and quoting route literal 'file ...' to search."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+        _seed_constraint(
+            store,
+            "c-file-perms",
+            description="Restrict file permissions on config secrets",
+            paths=["src/auth.py"],
+        )
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            sub_file = runner.invoke(app, ["query", "file", "src/auth.py"])
+            sub_stats = runner.invoke(app, ["query", "stats"])
+            quoted = runner.invoke(app, ["query", "file permissions"])
+            escaped = runner.invoke(app, ["query", "--", "file", "permissions"])
+            opt_first = runner.invoke(app, ["query", "-c", "--", "file", "permissions"])
+
+        assert sub_file.exit_code == 0, f"stderr: {sub_file.stderr}"
+        assert "File history:" in _strip_ansi(sub_file.stdout)
+
+        assert sub_stats.exit_code == 0, f"stderr: {sub_stats.stderr}"
+        assert "Graph statistics" in _strip_ansi(sub_stats.stdout)
+
+        assert quoted.exit_code == 0, f"stderr: {quoted.stderr}"
+        assert "c-file-perms" in _strip_ansi(quoted.stdout)
+
+        assert escaped.exit_code == 0, f"stderr: {escaped.stderr}"
+        assert "c-file-perms" in _strip_ansi(escaped.stdout)
+
+        assert opt_first.exit_code == 0, f"stderr: {opt_first.stderr}"
+        opt_out = _strip_ansi(opt_first.stdout)
+        assert opt_out.count("[mementic:") == 1
+        assert "c-file-perms" in opt_out
+
+    def test_compact_mode_includes_decision_title_and_single_summary(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """-c/--compact emits compact pack with decision title, single summary, and no Rich."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+        monkeypatch.delitem(sys.modules, "mementic.console", raising=False)
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            short = runner.invoke(app, ["query", "-c", "how", "do", "we", "use", "jwt"])
+            long = runner.invoke(app, ["query", "jwt", "--compact"])
+
+        assert "mementic.console" not in sys.modules
+
+        assert short.exit_code == 0, f"stderr: {short.stderr}"
+        short_out = _strip_ansi(short.stdout)
+        assert short_out.count("[mementic:") == 1
+        assert "[mementic: 0 of 0 constraints, 1 of 1 decisions | use, jwt]" in short_out
+        assert "- Use JWT Auth: Token-based authentication for APIs (#use-jwt" in short_out
+        assert "Search:" not in short_out
+
+        assert long.exit_code == 0, f"stderr: {long.stderr}"
+        long_out = _strip_ansi(long.stdout)
+        assert long_out.count("[mementic:") == 1
+        assert "- Use JWT Auth: Token-based authentication for APIs (#use-jwt" in long_out
+
+    def test_default_human_mode_shows_snippets_and_deprecated_successors(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Default human mode includes deprecated entries, snippets, and Superseded By."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+        _seed_decision(
+            store,
+            "old-auth",
+            title="Old Auth Flow",
+            rationale="Cookie-based authentication for APIs",
+            created_at="2024-01-01T00:00:00Z",
+        )
+        store.deprecate("decision", "old-auth", reason="replaced", replaced_by="use-jwt")
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(app, ["query", "authentication"])
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        output = _strip_ansi(result.stdout)
+        assert output.count("[mementic:") == 1
+        assert "[mementic: 0 constraints, 2 decisions | authentication]" in output
+        assert "Superseded By" in output
+        assert "use-jwt (Use JWT Auth)" in output
+        assert "Match" in output
+        assert "Token-based authentication" in output
+        assert "Cookie-based authentication" in output
+        # Live entry ranks before deprecated entry on tied BM25 scores.
+        rows = [line for line in output.splitlines() if "use-jwt" in line or "old-auth" in line]
+        assert rows[0].lstrip("│ ").startswith("use-jwt")
+        assert rows[1].lstrip("│ ").startswith("old-auth")
+
+    def test_json_mode_omits_summary_line_and_excludes_deprecated(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--json omits [mementic: ...] summary line and returns live-only JSON."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+        _seed_decision(
+            store,
+            "old-auth",
+            title="Old Auth",
+            rationale="Legacy cookie authentication middleware",
+            created_at="2024-01-01T00:00:00Z",
+        )
+        store.deprecate("decision", "old-auth", reason="replaced", replaced_by="use-jwt")
+        monkeypatch.delitem(sys.modules, "mementic.console", raising=False)
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(app, ["query", "--json", "authentication"])
+
+        assert "mementic.console" not in sys.modules
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        assert "[mementic:" not in result.stdout
+        payload = json.loads(result.stdout)
+        decision_ids = [d["id"] for d in payload["decisions"]]
+        assert "use-jwt" in decision_ids
+        assert "old-auth" not in decision_ids
+
+    def test_stop_words_only_returns_clean_empty_with_hint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Stop-word-only queries exit 0 with single summary line and actionable hint."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            human = runner.invoke(app, ["query", "how", "do", "we", "the"])
+            compact = runner.invoke(app, ["query", "-c", "how", "do", "we", "the"])
+            as_json = runner.invoke(app, ["query", "--json", "how", "do", "we", "the"])
+
+        assert human.exit_code == 0, f"stderr: {human.stderr}"
+        h_out = _strip_ansi(human.stdout)
+        assert h_out.count("[mementic:") == 1
+        assert "0 constraints, 0 decisions" in h_out
+        assert "No searchable terms left after removing common stop words." in h_out
+
+        assert compact.exit_code == 0, f"stderr: {compact.stderr}"
+        c_out = _strip_ansi(compact.stdout)
+        assert c_out.count("[mementic:") == 1
+        assert "[mementic: 0 of 0 constraints, 0 of 0 decisions |" in c_out
+        assert "No searchable terms left after removing common stop words." in c_out
+
+        assert as_json.exit_code == 0, f"stderr: {as_json.stderr}"
+        assert "[mementic:" not in as_json.stdout
+        payload = json.loads(as_json.stdout)
+        assert payload["constraints"] == []
+        assert payload["decisions"] == []
+
+    def test_hidden_aliases_keywords_and_search_work(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hidden keywords and search aliases continue forwarding to the unified engine."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            kw = runner.invoke(app, ["query", "keywords", "jwt", "-c"])
+            srch = runner.invoke(app, ["query", "search", "stateless"])
+            bad_tokens = runner.invoke(app, ["query", "jwt", "--max-tokens", "0"])
+
+        assert kw.exit_code == 0, f"stderr: {kw.stderr}"
+        kw_out = _strip_ansi(kw.stdout)
+        assert kw_out.count("[mementic:") == 1
+        assert "use-jwt" in kw_out
+
+        assert srch.exit_code == 0, f"stderr: {srch.stderr}"
+        srch_out = _strip_ansi(srch.stdout)
+        assert srch_out.count("[mementic:") == 1
+        assert "c-stateless" in srch_out
+
+        assert bad_tokens.exit_code == 2
+        assert "--max-tokens" in _strip_ansi(bad_tokens.stderr or bad_tokens.stdout)
