@@ -1,8 +1,14 @@
 ---
 name: reviewer
 description: Independent read-only reviewer that checks a change in a given worktree against its spec's acceptance criteria, mementic constraints, and project conventions, and runs the quality gates. Use after implementation or for a second opinion.
+model: pro
 mainAgent: false
 subagent: true
+tools:
+  - read_file
+  - run_command
+  - send_message
+  - manage_task
 ---
 
 # Reviewer

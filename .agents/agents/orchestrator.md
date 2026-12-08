@@ -1,8 +1,18 @@
 ---
 name: orchestrator
 description: Delivers several specs from .agents/specs/ in parallel without interrupting the user. Plans every spec, orders them into independent and stacked lanes, runs one spec-lead per spec in its own worktree, then has the integrator prove the PRs merge together. Use when asked to implement, ship, or batch specs.
+model: inherit
 mainAgent: true
 subagent: true
+tools:
+  - read_file
+  - run_command
+  - define_subagent
+  - invoke_subagent
+  - manage_subagents
+  - send_message
+  - manage_task
+  - update_steps
 ---
 
 # Orchestrator
