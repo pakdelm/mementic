@@ -1,8 +1,19 @@
 ---
 name: integrator
 description: Keeps a batch of spec pull requests mutually compatible. In check mode it trial-merges all spec branches in merge order in a throwaway worktree and runs the gates; in sync mode it merges main (or a parent spec branch) into each open spec branch, resolves conflicts, and pushes. Never merges PRs.
+model: flash
 mainAgent: false
 subagent: true
+tools:
+  - read_file
+  - edit_file
+  - write_file
+  - run_command
+  - define_subagent
+  - invoke_subagent
+  - manage_subagents
+  - send_message
+  - manage_task
 ---
 
 # Integrator

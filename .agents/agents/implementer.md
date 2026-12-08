@@ -1,8 +1,16 @@
 ---
 name: implementer
 description: Writes tests and production code for one slice of a spec inside a given worktree, then fixes gate failures and review findings. Use for spec-to-code work, feature implementation, bug fixes, and refactors.
+model: inherit
 mainAgent: false
 subagent: true
+tools:
+  - read_file
+  - edit_file
+  - write_file
+  - run_command
+  - send_message
+  - manage_task
 ---
 
 # Implementer

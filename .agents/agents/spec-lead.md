@@ -1,8 +1,19 @@
 ---
 name: spec-lead
 description: Owns one spec end to end inside its own git worktree. Executes the planner's slices with implementer and reviewer loops until every acceptance criterion passes, commits on a spec/* branch, and opens one pull request. Launched by the orchestrator; never asks the user.
+model: flash
 mainAgent: false
 subagent: true
+tools:
+  - read_file
+  - edit_file
+  - write_file
+  - run_command
+  - define_subagent
+  - invoke_subagent
+  - manage_subagents
+  - send_message
+  - manage_task
 ---
 
 # Spec Lead
