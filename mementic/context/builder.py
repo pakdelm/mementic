@@ -10,12 +10,10 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from mementic.context.ranking import (
-    document_frequencies,
-    idf_weights,
     rank_and_truncate,
-    rank_keyword_section,
     truncate_ranked,
 )
+from mementic.context.search import search_entries
 from mementic.models import Constraint, Decision
 from mementic.schema import utc_now
 from mementic.text import truncate_entity_list
@@ -26,6 +24,9 @@ CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS: int = 500
 DEAD_PATH_GRACE_HOURS: int = 24
 
 _TRUNCATION_HINT: str = "refine keywords or raise --max-tokens"
+_ALL_STOP_WORDS_HINT: str = (
+    "_No searchable terms left after removing common stop words. Try specific topic keywords._"
+)
 
 EntryT = TypeVar("EntryT", bound="Constraint | Decision")
 
@@ -65,6 +66,8 @@ def _compact_decision_line(decision: Decision) -> str:
     if decision.paths:
         entities = truncate_entity_list(decision.paths)
         affects_suffix = f", affects: {entities}"
+    if decision.title.strip():
+        return f"- {decision.title}: {decision.rationale} (#{decision.id}{affects_suffix})"
     return f"- {decision.rationale} (#{decision.id}{affects_suffix})"
 
 
@@ -147,6 +150,8 @@ class ContextPackResult:
     stats: ContextPackStats
     constraints: list[Constraint] = field(default_factory=list)
     decisions: list[Decision] = field(default_factory=list)
+    normalized_terms: list[str] = field(default_factory=list)
+    all_stop_words: bool = False
 
 
 def _render_keyword_section(
@@ -265,12 +270,24 @@ def build_context_pack(
             decisions, path_exists=path_exists, base_dir=base_dir
         )
 
-        n_docs = len(live_constraints) + len(live_decisions)
-        doc_freq = document_frequencies([*live_constraints, *live_decisions], keywords)
-        idf = idf_weights(n_docs, doc_freq)
+        search_result = search_entries(live_decisions, live_constraints, keywords)
+        normalized_terms = search_result.normalized_terms
+        display_terms = normalized_terms or keywords
+        kw_summary = ", ".join(display_terms)
 
-        ranked_c = rank_keyword_section(live_constraints, keywords, idf)
-        ranked_d = rank_keyword_section(live_decisions, keywords, idf)
+        if search_result.all_stop_words:
+            header = f"## Architectural Context for: [{kw_summary}] - shown 0 of 0 matched"
+            return ContextPackResult(
+                text="\n".join([header, "", _ALL_STOP_WORDS_HINT]),
+                stats=stats,
+                constraints=[],
+                decisions=[],
+                normalized_terms=normalized_terms,
+                all_stop_words=True,
+            )
+
+        ranked_c = [(match.entry, match.score) for match in search_result.constraints]
+        ranked_d = [(match.entry, match.score) for match in search_result.decisions]
         selected_c = truncate_ranked(ranked_c, max_constraint_tokens, _compact_constraint_line)
         selected_d = truncate_ranked(ranked_d, max_decision_tokens, _compact_decision_line)
 
@@ -279,7 +296,6 @@ def build_context_pack(
         stats.matched_decisions = len(ranked_d)
         stats.shown_decisions = len(selected_d)
 
-        kw_summary = ", ".join(keywords)
         header = f"## Architectural Context for: [{kw_summary}]"
         total_shown = stats.shown_constraints + stats.shown_decisions
         total_matched = stats.matched_constraints + stats.matched_decisions
@@ -311,6 +327,8 @@ def build_context_pack(
             stats=stats,
             constraints=selected_c,
             decisions=selected_d,
+            normalized_terms=normalized_terms,
+            all_stop_words=False,
         )
 
     return _render_recency_fallback(
