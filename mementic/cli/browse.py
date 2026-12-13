@@ -2,35 +2,57 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 import typer
 
 from mementic.cli import context
-from mementic.cli.views import SUPERSEDED_HEADER
-from mementic.console import (
-    COLOR_DIM,
-    COLOR_ID,
-    COLOR_FAIL,
-    COLOR_SUCCESS,
-    COLOR_WARN,
-    STATUS_DEPRECATED,
-    STATUS_FAIL,
-    STATUS_OK,
-    console,
-    escape,
-    panel,
-    rule,
-    table,
-    text,
+from mementic.cli.paging import (
+    DEFAULT_OFFSET,
+    Page,
+    format_page_footer,
+    format_tsv_row,
+    slice_page,
 )
 from mementic.refs import AmbiguousRefError, resolve_store_ref
 from mementic.text import format_timestamp
 
+if TYPE_CHECKING:
+    import sqlite3
+
+    from mementic.models import Constraint, Decision
+
 list_app = typer.Typer(help="Browse decisions, constraints, and entities")
 
-_VALID_STATUSES = {"accepted", "deprecated", "active"}
-_SUPERSEDED_WIDTH = 16
-_TRAIL_ARROW = " -> "
-_TRAIL_SEPARATOR = ", "
+_LIST_DECISIONS_COMMAND: str = "mementic list decisions"
+_LIST_CONSTRAINTS_COMMAND: str = "mementic list constraints"
+_LIST_ENTITIES_COMMAND: str = "mementic list entities"
+_HISTORY_COMMAND: str = "mementic history"
+
+_VALID_STATUSES: set[str] = {"accepted", "deprecated", "active"}
+_NONE_LABEL: str = "none"
+_STATUS_OK_COMPACT: str = "ok"
+_STATUS_DEPRECATED_COMPACT: str = "deprecated"
+_STATUS_STALE_COMPACT: str = "stale"
+_TRAIL_ARROW: str = " -> "
+_TRAIL_SEPARATOR: str = ", "
+
+_COL_STATUS: str = ""
+_COL_ID: str = "ID"
+_COL_DATE: str = "Date"
+_COL_TITLE: str = "Title"
+_COL_ENFORCED_BY: str = "Enforced By"
+_COL_DESCRIPTION: str = "Description"
+_COL_PATH: str = "Path"
+_COL_AT_UTC: str = "At (UTC)"
+_COL_ENTRY: str = "Entry"
+_COL_REPLACED_BY: str = "Replaced By"
+_COL_REASON: str = "Reason"
+
+_WIDTH_STATUS: int = 6
+_WIDTH_DATE: int = 10
+_WIDTH_AT_UTC: int = 16
+_SUPERSEDED_WIDTH: int = 16
 
 
 def _validate_status(status: str | None) -> None:
@@ -47,10 +69,40 @@ def _superseded_label(superseded_by: str | None) -> str:
     """Render the Superseded-by cell: successor ID, ``none``, or blank."""
     if superseded_by is None:
         return ""
-    return "none" if superseded_by == "retired" else superseded_by
+    return _NONE_LABEL if superseded_by == "retired" else superseded_by
 
 
-def _replacement_trail(entry_id: str, records: list) -> str:
+def _render_empty_or_offset(page: Page[Any], empty_message: str) -> bool:
+    """Print an empty-result or past-end notice and return True if no table should render."""
+    from mementic.console import COLOR_DIM, console, text
+
+    if page.total == 0:
+        console.print(text(empty_message))
+        return True
+    if not page.items:
+        console.print(
+            text(f"[{COLOR_DIM}]No entries at offset {page.offset} ({page.total} total).[/]")
+        )
+        return True
+    return False
+
+
+def _print_panel_with_footer(
+    *renderables: Any,
+    title: str,
+    page: Page[Any],
+    command: str,
+) -> None:
+    """Print a Rich panel and a dimmed pagination footer when results are truncated."""
+    from mementic.console import COLOR_DIM, console, escape, panel, text
+
+    console.print(panel(*renderables, title=title))
+    footer = format_page_footer(page, command)
+    if footer is not None:
+        console.print(text(f"[{COLOR_DIM}]{escape(footer)}[/]"))
+
+
+def _replacement_trail(entry_id: str, records: list[sqlite3.Row]) -> str:
     """Return the ordered ``entry -> successor -> ...`` ID trail.
 
     ``records`` arrive chronologically from the store, so successors of one
@@ -94,42 +146,48 @@ def _replacement_trail(entry_id: str, records: list) -> str:
     return _TRAIL_ARROW.join(positions)
 
 
-@list_app.command()
-def decisions(
-    n: int = typer.Option(context.DEFAULT_PAGE_SIZE, "-n", help="Show only the last N entries"),
-    status: str | None = typer.Option(
-        None,
-        "--status",
-        help="Filter by status: accepted, deprecated, active",
-    ),
+def _render_decisions_compact(
+    page: Page[tuple[Decision, str | None]],
+    *,
+    show_superseded: bool,
 ) -> None:
-    """List architectural decisions in a scannable table."""
-    _validate_status(status)
-    with context.resolve_store() as store:
-        pairs = store.get_decisions_with_liveness()
-    total = len(pairs)
-    if status == "deprecated":
-        pairs = [pair for pair in pairs if pair[1] is not None]
-    elif status in ("accepted", "active"):
-        pairs = [pair for pair in pairs if pair[1] is None]
-    if n > 0:
-        pairs = pairs[-n:]
+    """Emit tab-separated decision rows without Rich imports or markup escaping."""
+    for decision, superseded_by in page.items:
+        date = decision.created_at[:10] if decision.created_at else ""
+        status_label = _STATUS_OK_COMPACT if superseded_by is None else _STATUS_DEPRECATED_COMPACT
+        fields: list[str] = [status_label, decision.id, date, decision.title]
+        if show_superseded:
+            fields.append(_superseded_label(superseded_by))
+        typer.echo(format_tsv_row(fields))
 
-    if not pairs:
-        console.print(text("No decisions found."))
-        raise typer.Exit()
 
-    show_superseded = status == "deprecated"
-    decision_table = table()
-    decision_table.add_column("", width=6)
-    decision_table.add_column("ID", style=COLOR_ID, no_wrap=True, overflow="ellipsis", width=24)
-    decision_table.add_column("Date", style=COLOR_DIM, no_wrap=True, width=10)
-    decision_table.add_column(
-        "Title",
-        no_wrap=True,
-        overflow="ellipsis",
-        width=18 if show_superseded else 24,
+def _render_decisions_rich(
+    page: Page[tuple[Decision, str | None]],
+    *,
+    show_superseded: bool,
+    command: str,
+) -> None:
+    """Render decisions as a Rich table inside a panel with an optional page footer."""
+    if _render_empty_or_offset(page, "No decisions found."):
+        return
+
+    from mementic.cli.views import SUPERSEDED_HEADER
+    from mementic.console import (
+        COLOR_DIM,
+        COLOR_ID,
+        COLOR_SUCCESS,
+        COLOR_WARN,
+        STATUS_DEPRECATED,
+        STATUS_OK,
+        escape,
+        table,
     )
+
+    decision_table = table()
+    decision_table.add_column(_COL_STATUS, width=_WIDTH_STATUS)
+    decision_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
+    decision_table.add_column(_COL_DATE, style=COLOR_DIM, no_wrap=True, width=_WIDTH_DATE)
+    decision_table.add_column(_COL_TITLE, overflow="fold")
     if show_superseded:
         decision_table.add_column(
             SUPERSEDED_HEADER,
@@ -137,7 +195,7 @@ def decisions(
             overflow="fold",
             min_width=_SUPERSEDED_WIDTH,
         )
-    for decision, superseded_by in pairs:
+    for decision, superseded_by in page.items:
         date = decision.created_at[:10] if decision.created_at else ""
         icon = STATUS_OK if superseded_by is None else STATUS_DEPRECATED
         color = COLOR_SUCCESS if superseded_by is None else COLOR_WARN
@@ -150,49 +208,107 @@ def decisions(
         if show_superseded:
             row.append(escape(_superseded_label(superseded_by)))
         decision_table.add_row(*row)
-    console.print(panel(decision_table, title=f"Decisions ({len(pairs)} of {total})"))
+    _print_panel_with_footer(
+        decision_table,
+        title=f"Decisions ({page.shown} of {page.total})",
+        page=page,
+        command=command,
+    )
 
 
 @list_app.command()
-def constraints(
-    n: int = typer.Option(context.DEFAULT_PAGE_SIZE, "-n", help="Show only the last N entries"),
+def decisions(
+    n: int = typer.Option(
+        context.DEFAULT_PAGE_SIZE,
+        "--n",
+        "-n",
+        min=0,
+        help="Number of decisions to show (0 for all)",
+    ),
+    offset: int = typer.Option(
+        DEFAULT_OFFSET,
+        "--offset",
+        min=0,
+        help="Number of newest decisions to skip",
+    ),
     status: str | None = typer.Option(
         None,
         "--status",
         help="Filter by status: accepted, deprecated, active",
     ),
+    compact: bool = typer.Option(
+        False,
+        "--compact",
+        "-c",
+        help="Emit tab-separated rows without Rich panels or colors",
+    ),
 ) -> None:
-    """List constraints in a scannable table."""
+    """List architectural decisions in a scannable table."""
     _validate_status(status)
     with context.resolve_store() as store:
-        pairs = store.get_constraints_with_liveness()
-    total = len(pairs)
+        pairs = store.get_decisions_with_liveness()
+    pairs.reverse()
     if status == "deprecated":
         pairs = [pair for pair in pairs if pair[1] is not None]
     elif status in ("accepted", "active"):
         pairs = [pair for pair in pairs if pair[1] is None]
     show_superseded = status == "deprecated"
-    if n > 0:
-        pairs = pairs[-n:]
-    show_enforced = any(constraint.enforced_by for constraint, _ in pairs)
+    page = slice_page(pairs, n=n, offset=offset)
+    if compact:
+        _render_decisions_compact(page, show_superseded=show_superseded)
+        return
+    command = f"{_LIST_DECISIONS_COMMAND} --status {status}" if status else _LIST_DECISIONS_COMMAND
+    _render_decisions_rich(page, show_superseded=show_superseded, command=command)
 
-    if not pairs:
-        console.print(text("No constraints found."))
-        raise typer.Exit()
 
-    description_width = 36
-    if show_enforced and show_superseded:
-        description_width = 18
-    elif show_enforced or show_superseded:
-        description_width = 30
-    constraint_table = table()
-    constraint_table.add_column("", width=6)
-    constraint_table.add_column("ID", style=COLOR_ID, no_wrap=True, overflow="ellipsis", width=30)
-    if show_enforced:
-        constraint_table.add_column("Enforced By", style=COLOR_DIM, no_wrap=True, width=14)
-    constraint_table.add_column(
-        "Description", no_wrap=True, overflow="ellipsis", width=description_width
+def _render_constraints_compact(
+    page: Page[tuple[Constraint, str | None]],
+    *,
+    show_superseded: bool,
+) -> None:
+    """Emit tab-separated constraint rows without Rich imports or markup escaping."""
+    for constraint, superseded_by in page.items:
+        status_label = _STATUS_OK_COMPACT if superseded_by is None else _STATUS_DEPRECATED_COMPACT
+        fields: list[str] = [
+            status_label,
+            constraint.id,
+            constraint.enforced_by or "",
+            constraint.description,
+        ]
+        if show_superseded:
+            fields.append(_superseded_label(superseded_by))
+        typer.echo(format_tsv_row(fields))
+
+
+def _render_constraints_rich(
+    page: Page[tuple[Constraint, str | None]],
+    *,
+    show_superseded: bool,
+    command: str,
+) -> None:
+    """Render constraints as a Rich table inside a panel with an optional page footer."""
+    if _render_empty_or_offset(page, "No constraints found."):
+        return
+
+    from mementic.cli.views import SUPERSEDED_HEADER
+    from mementic.console import (
+        COLOR_DIM,
+        COLOR_ID,
+        COLOR_SUCCESS,
+        COLOR_WARN,
+        STATUS_DEPRECATED,
+        STATUS_OK,
+        escape,
+        table,
     )
+
+    show_enforced = any(constraint.enforced_by for constraint, _ in page.items)
+    constraint_table = table()
+    constraint_table.add_column(_COL_STATUS, width=_WIDTH_STATUS)
+    constraint_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
+    if show_enforced:
+        constraint_table.add_column(_COL_ENFORCED_BY, style=COLOR_DIM, overflow="fold")
+    constraint_table.add_column(_COL_DESCRIPTION, overflow="fold")
     if show_superseded:
         constraint_table.add_column(
             SUPERSEDED_HEADER,
@@ -200,7 +316,7 @@ def constraints(
             overflow="fold",
             min_width=_SUPERSEDED_WIDTH,
         )
-    for constraint, superseded_by in pairs:
+    for constraint, superseded_by in page.items:
         icon = STATUS_OK if superseded_by is None else STATUS_DEPRECATED
         color = COLOR_SUCCESS if superseded_by is None else COLOR_WARN
         row = [f"[{color}]{icon}[/]", escape(constraint.id)]
@@ -210,53 +326,251 @@ def constraints(
         if show_superseded:
             row.append(escape(_superseded_label(superseded_by)))
         constraint_table.add_row(*row)
-    console.print(panel(constraint_table, title=f"Constraints ({len(pairs)} of {total})"))
+    _print_panel_with_footer(
+        constraint_table,
+        title=f"Constraints ({page.shown} of {page.total})",
+        page=page,
+        command=command,
+    )
+
+
+@list_app.command()
+def constraints(
+    n: int = typer.Option(
+        context.DEFAULT_PAGE_SIZE,
+        "--n",
+        "-n",
+        min=0,
+        help="Number of constraints to show (0 for all)",
+    ),
+    offset: int = typer.Option(
+        DEFAULT_OFFSET,
+        "--offset",
+        min=0,
+        help="Number of newest constraints to skip",
+    ),
+    status: str | None = typer.Option(
+        None,
+        "--status",
+        help="Filter by status: accepted, deprecated, active",
+    ),
+    compact: bool = typer.Option(
+        False,
+        "--compact",
+        "-c",
+        help="Emit tab-separated rows without Rich panels or colors",
+    ),
+) -> None:
+    """List constraints in a scannable table."""
+    _validate_status(status)
+    with context.resolve_store() as store:
+        pairs = store.get_constraints_with_liveness()
+    pairs.reverse()
+    if status == "deprecated":
+        pairs = [pair for pair in pairs if pair[1] is not None]
+    elif status in ("accepted", "active"):
+        pairs = [pair for pair in pairs if pair[1] is None]
+    show_superseded = status == "deprecated"
+    page = slice_page(pairs, n=n, offset=offset)
+    if compact:
+        _render_constraints_compact(page, show_superseded=show_superseded)
+        return
+    command = (
+        f"{_LIST_CONSTRAINTS_COMMAND} --status {status}" if status else _LIST_CONSTRAINTS_COMMAND
+    )
+    _render_constraints_rich(page, show_superseded=show_superseded, command=command)
+
+
+def _render_entities_compact(page: Page[tuple[str, bool]]) -> None:
+    """Emit tab-separated entity rows without Rich imports or markup escaping."""
+    for path, exists in page.items:
+        status_label = _STATUS_OK_COMPACT if exists else _STATUS_STALE_COMPACT
+        typer.echo(format_tsv_row((status_label, path)))
+
+
+def _render_entities_rich(page: Page[tuple[str, bool]], *, command: str) -> None:
+    """Render entity paths as a Rich table inside a panel with an optional page footer."""
+    if _render_empty_or_offset(page, "No entities found."):
+        return
+
+    from mementic.console import (
+        COLOR_FAIL,
+        COLOR_ID,
+        COLOR_SUCCESS,
+        STATUS_FAIL,
+        STATUS_OK,
+        escape,
+        table,
+    )
+
+    entity_table = table()
+    entity_table.add_column(_COL_STATUS, width=_WIDTH_STATUS)
+    entity_table.add_column(_COL_PATH, style=COLOR_ID, overflow="fold")
+    for path, exists in page.items:
+        if exists:
+            marker = f"[{COLOR_SUCCESS}]{STATUS_OK}[/]"
+        else:
+            marker = f"[{COLOR_FAIL}]{STATUS_FAIL}[/]"
+        entity_table.add_row(marker, escape(path))
+    _print_panel_with_footer(
+        entity_table,
+        title=f"Entities ({page.shown} of {page.total})",
+        page=page,
+        command=command,
+    )
 
 
 @list_app.command()
 def entities(
-    n: int = typer.Option(context.DEFAULT_PAGE_SIZE, "-n", help="Show only the last N entries"),
+    n: int = typer.Option(
+        context.DEFAULT_PAGE_SIZE,
+        "--n",
+        "-n",
+        min=0,
+        help="Number of entities to show (0 for all)",
+    ),
+    offset: int = typer.Option(
+        DEFAULT_OFFSET,
+        "--offset",
+        min=0,
+        help="Number of newest entities to skip",
+    ),
     stale: bool = typer.Option(
         False,
         "--stale",
         help="Show only paths referencing files that no longer exist",
+    ),
+    compact: bool = typer.Option(
+        False,
+        "--compact",
+        "-c",
+        help="Emit tab-separated rows without Rich panels or colors",
     ),
 ) -> None:
     """List referenced file paths in a scannable table."""
     paths = context.resolve_paths()
     with context.resolve_store(paths) as store:
         all_paths = store.get_all_paths()
-    total = len(all_paths)
+    all_paths.reverse()
+    items = [(path, paths.entity_exists(path)) for path in all_paths]
     if stale:
-        all_paths = [path for path in all_paths if not paths.entity_exists(path)]
-    if n > 0:
-        all_paths = all_paths[-n:]
+        items = [item for item in items if not item[1]]
+    page = slice_page(items, n=n, offset=offset)
+    if compact:
+        _render_entities_compact(page)
+        return
+    command = f"{_LIST_ENTITIES_COMMAND} --stale" if stale else _LIST_ENTITIES_COMMAND
+    _render_entities_rich(page, command=command)
 
-    if not all_paths:
-        console.print(text("No entities found."))
-        raise typer.Exit()
 
-    entity_table = table()
-    entity_table.add_column("", width=6)
-    entity_table.add_column("Path", style=COLOR_ID, no_wrap=True, overflow="ellipsis")
-    for path in all_paths:
-        if paths.entity_exists(path):
-            marker = f"[{COLOR_SUCCESS}]{STATUS_OK}[/]"
-        else:
-            marker = f"[{COLOR_FAIL}]{STATUS_FAIL}[/]"
-        entity_table.add_row(marker, escape(path))
-    console.print(panel(entity_table, title=f"Entities ({len(all_paths)} of {total})"))
+def _render_history_compact(page: Page[sqlite3.Row]) -> None:
+    """Emit tab-separated deprecation history rows without Rich imports or markup escaping."""
+    for record in page.items:
+        typer.echo(
+            format_tsv_row(
+                (
+                    format_timestamp(record["at"]),
+                    str(record["entry_id"]),
+                    str(record["replaced_by"] or _NONE_LABEL),
+                    str(record["reason"] or ""),
+                )
+            )
+        )
+
+
+def _render_history_all_rich(page: Page[sqlite3.Row]) -> None:
+    """Render recent deprecation records as a Rich table with an optional page footer."""
+    if _render_empty_or_offset(page, "No deprecation history recorded yet."):
+        return
+
+    from mementic.console import COLOR_DIM, COLOR_ID, escape, table
+
+    dep_table = table()
+    dep_table.add_column(_COL_AT_UTC, style=COLOR_DIM, no_wrap=True, width=_WIDTH_AT_UTC)
+    dep_table.add_column(_COL_ENTRY, style=COLOR_ID, overflow="fold")
+    dep_table.add_column(_COL_REASON, overflow="fold")
+    for record in page.items:
+        reason = record["reason"] or ""
+        dep_table.add_row(
+            format_timestamp(record["at"]),
+            escape(record["entry_id"]),
+            escape(reason) if reason else "[dim]no reason recorded[/]",
+        )
+    _print_panel_with_footer(
+        dep_table,
+        title=f"Deprecation history ({page.shown} of {page.total})",
+        page=page,
+        command=_HISTORY_COMMAND,
+    )
+
+
+def _render_history_chain_rich(
+    page: Page[sqlite3.Row],
+    *,
+    resolved_id: str,
+    trail: str,
+) -> None:
+    """Render one entry's replacement chain as a Rich panel with an optional page footer."""
+    from mementic.console import COLOR_DIM, COLOR_ID, escape, rule, table, text
+
+    if _render_empty_or_offset(page, f"No deprecation history for '{escape(resolved_id)}'."):
+        return
+
+    dep_table = table()
+    dep_table.add_column(_COL_AT_UTC, style=COLOR_DIM, no_wrap=True, width=_WIDTH_AT_UTC)
+    dep_table.add_column(_COL_ENTRY, style=COLOR_ID, overflow="fold")
+    dep_table.add_column(_COL_REPLACED_BY, overflow="fold")
+    dep_table.add_column(_COL_REASON, overflow="fold")
+    for record in page.items:
+        successor = (
+            f"[dim]{_NONE_LABEL}[/]"
+            if record["replaced_by"] is None
+            else escape(record["replaced_by"])
+        )
+        reason = record["reason"] or ""
+        dep_table.add_row(
+            format_timestamp(record["at"]),
+            escape(record["entry_id"]),
+            successor,
+            escape(reason) if reason else "[dim]no reason recorded[/]",
+        )
+    _print_panel_with_footer(
+        text(f"[{COLOR_ID} bold]{escape(trail)}[/]"),
+        rule(),
+        dep_table,
+        title=f"History: {escape(resolved_id)}",
+        page=page,
+        command=f"{_HISTORY_COMMAND} {resolved_id}",
+    )
 
 
 def history(
     entry_id: str | None = typer.Argument(
         None, help="Decision or constraint ID to trace (omit for recent records)"
     ),
-    n: int = typer.Option(context.DEFAULT_PAGE_SIZE, "--n", "-n", help="Number of records to show"),
+    n: int = typer.Option(
+        context.DEFAULT_PAGE_SIZE,
+        "--n",
+        "-n",
+        min=0,
+        help="Number of records to show (0 for all)",
+    ),
+    offset: int = typer.Option(
+        DEFAULT_OFFSET,
+        "--offset",
+        min=0,
+        help="Number of records to skip",
+    ),
+    compact: bool = typer.Option(
+        False,
+        "--compact",
+        "-c",
+        help="Emit tab-separated rows without Rich panels or colors",
+    ),
 ) -> None:
     """Show deprecation records: one entry's lifecycle chain or recent records."""
-    rows: list = []
-    records: list = []
+    rows: list[sqlite3.Row] = []
+    records: list[sqlite3.Row] = []
     resolved_id: str | None = None
     with context.resolve_store() as store:
         if entry_id is None:
@@ -279,53 +593,16 @@ def history(
                     break
 
     if resolved_id is None:
-        if not rows:
-            console.print(text("No deprecation history recorded yet."))
+        page = slice_page(rows, n=n, offset=offset)
+        if compact:
+            _render_history_compact(page)
             return
-        total = len(rows)
-        if n > 0:
-            rows = rows[:n]
-        dep_table = table()
-        dep_table.add_column("At (UTC)", style=COLOR_DIM, no_wrap=True, width=16)
-        dep_table.add_column("Entry", style=COLOR_ID, no_wrap=True, overflow="ellipsis", width=30)
-        dep_table.add_column("Reason", no_wrap=True, overflow="ellipsis", width=28)
-        for record in rows:
-            reason = record["reason"] or ""
-            dep_table.add_row(
-                format_timestamp(record["at"]),
-                escape(record["entry_id"]),
-                escape(reason) if reason else "[dim]no reason recorded[/]",
-            )
-        console.print(panel(dep_table, title=f"Deprecation history ({len(rows)} of {total})"))
+        _render_history_all_rich(page)
         return
 
-    if not records:
-        console.print(text(f"No deprecation history for '{escape(resolved_id)}'."))
+    page = slice_page(records, n=n, offset=offset)
+    if compact:
+        _render_history_compact(page)
         return
-
-    chain = escape(_replacement_trail(resolved_id, records))
-
-    dep_table = table()
-    dep_table.add_column("At (UTC)", style=COLOR_DIM, no_wrap=True, width=16)
-    dep_table.add_column("Entry", style=COLOR_ID)
-    dep_table.add_column("Replaced By")
-    dep_table.add_column("Reason", overflow="fold")
-    for record in records:
-        successor = (
-            "[dim]none[/]" if record["replaced_by"] is None else escape(record["replaced_by"])
-        )
-        reason = record["reason"] or ""
-        dep_table.add_row(
-            format_timestamp(record["at"]),
-            escape(record["entry_id"]),
-            successor,
-            escape(reason) if reason else "[dim]no reason recorded[/]",
-        )
-    console.print(
-        panel(
-            text(f"[{COLOR_ID} bold]{chain}[/]"),
-            rule(),
-            dep_table,
-            title=f"History: {escape(resolved_id)}",
-        )
-    )
+    trail = _replacement_trail(resolved_id, records) if records else ""
+    _render_history_chain_rich(page, resolved_id=resolved_id, trail=trail)
