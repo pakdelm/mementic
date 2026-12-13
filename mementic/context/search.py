@@ -26,6 +26,7 @@ STOP_WORDS: frozenset[str] = frozenset(
         "an",
         "and",
         "are",
+        "aren",
         "as",
         "at",
         "be",
@@ -35,14 +36,21 @@ STOP_WORDS: frozenset[str] = frozenset(
         "by",
         "can",
         "could",
+        "couldn",
         "did",
+        "didn",
         "do",
         "does",
+        "doesn",
+        "don",
         "for",
         "from",
         "had",
+        "hadn",
         "has",
+        "hasn",
         "have",
+        "haven",
         "he",
         "her",
         "him",
@@ -53,16 +61,20 @@ STOP_WORDS: frozenset[str] = frozenset(
         "in",
         "into",
         "is",
+        "isn",
         "it",
         "its",
+        "ll",
         "me",
         "my",
         "of",
         "on",
         "or",
         "our",
+        "re",
         "she",
         "should",
+        "shouldn",
         "so",
         "that",
         "the",
@@ -75,9 +87,12 @@ STOP_WORDS: frozenset[str] = frozenset(
         "those",
         "to",
         "us",
+        "ve",
         "was",
+        "wasn",
         "we",
         "were",
+        "weren",
         "what",
         "when",
         "where",
@@ -86,7 +101,9 @@ STOP_WORDS: frozenset[str] = frozenset(
         "why",
         "will",
         "with",
+        "won",
         "would",
+        "wouldn",
         "you",
         "your",
     }
@@ -164,7 +181,7 @@ class StoreSearchResult:
 
 
 def normalize_query_terms(raw_terms: Sequence[str]) -> list[str]:
-    """Tokenize, lowercase, strip stop words, and deduplicate query terms.
+    """Tokenize, lowercase, drop single-char tokens and stop words, and deduplicate.
 
     Args:
         raw_terms: Raw query strings or CLI tokens.
@@ -173,7 +190,9 @@ def normalize_query_terms(raw_terms: Sequence[str]) -> list[str]:
         Deduplicated searchable tokens in first-seen order.
     """
     tokens = _TOKEN_PATTERN.findall(" ".join(raw_terms).lower())
-    return list(dict.fromkeys(token for token in tokens if token not in STOP_WORDS))
+    return list(
+        dict.fromkeys(token for token in tokens if len(token) >= 2 and token not in STOP_WORDS)
+    )
 
 
 def _sort_matches(matches: list[DecisionMatch] | list[ConstraintMatch]) -> None:
@@ -185,8 +204,8 @@ def _sort_matches(matches: list[DecisionMatch] | list[ConstraintMatch]) -> None:
 
 
 def _build_fts_query(normalized_terms: Sequence[str]) -> str:
-    """Build an OR-joined FTS5 prefix MATCH expression from normalized tokens."""
-    return " OR ".join(f'"{term}"*' for term in normalized_terms)
+    """Build an OR-joined FTS5 MATCH expression (exact for 2-char terms, prefix for 3+)."""
+    return " OR ".join(f'"{term}"' if len(term) < 3 else f'"{term}"*' for term in normalized_terms)
 
 
 def search_entries(
@@ -206,7 +225,7 @@ def search_entries(
         query_terms: Raw query strings or keywords.
         deprecated_decision_ids: IDs of deprecated decisions.
         deprecated_constraint_ids: IDs of deprecated constraints.
-        relative_cutoff: Minimum score fraction relative to the top match across sections.
+        relative_cutoff: Minimum score fraction relative to the top match within each section.
 
     Returns:
         A ``SearchResult`` with deterministically ranked constraint and decision matches.
@@ -244,42 +263,51 @@ def search_entries(
     rows_to_insert.extend((c.id, "constraint", "", c.description, "") for c in constraints)
 
     with contextlib.closing(sqlite3.connect(":memory:")) as conn:
-        conn.execute(
-            """
-            CREATE VIRTUAL TABLE entries_fts USING fts5(
-                entry_id UNINDEXED,
-                entry_type UNINDEXED,
-                title,
-                description,
-                rationale,
-                tokenize='porter unicode61'
+        try:
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE entries_fts USING fts5(
+                    entry_id UNINDEXED,
+                    entry_type UNINDEXED,
+                    title,
+                    description,
+                    rationale,
+                    tokenize='porter unicode61'
+                )
+                """
             )
-            """
-        )
-        conn.executemany(
-            """
-            INSERT INTO entries_fts (entry_id, entry_type, title, description, rationale)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            rows_to_insert,
-        )
-        raw_rows: list[tuple[str, str, float, str | None]] = conn.execute(
-            f"""
-            SELECT
-                entry_id,
-                entry_type,
-                -bm25(entries_fts, 0.0, 0.0, ?, ?, ?) AS score,
-                snippet(entries_fts, -1, '', '', '...', {_SNIPPET_MAX_TOKENS}) AS snippet
-            FROM entries_fts
-            WHERE entries_fts MATCH ?
-            """,
-            (
-                BM25_WEIGHT_TITLE,
-                BM25_WEIGHT_DESCRIPTION,
-                BM25_WEIGHT_RATIONALE,
-                fts_query,
-            ),
-        ).fetchall()
+            conn.executemany(
+                """
+                INSERT INTO entries_fts (entry_id, entry_type, title, description, rationale)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                rows_to_insert,
+            )
+            raw_rows: list[tuple[str, str, float, str | None]] = conn.execute(
+                f"""
+                SELECT
+                    entry_id,
+                    entry_type,
+                    -bm25(entries_fts, 0.0, 0.0, ?, ?, ?) AS score,
+                    snippet(entries_fts, -1, '', '', '...', {_SNIPPET_MAX_TOKENS}) AS snippet
+                FROM entries_fts
+                WHERE entries_fts MATCH ?
+                """,
+                (
+                    BM25_WEIGHT_TITLE,
+                    BM25_WEIGHT_DESCRIPTION,
+                    BM25_WEIGHT_RATIONALE,
+                    fts_query,
+                ),
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "fts5" in str(exc).lower():
+                msg = (
+                    "SQLite FTS5 support is required for mementic search, "
+                    "but this Python build's sqlite3 lacks the fts5 module."
+                )
+                raise RuntimeError(msg) from exc
+            raise
 
     positive_rows = [row for row in raw_rows if row[2] > 0.0]
     if not positive_rows:
@@ -290,9 +318,16 @@ def search_entries(
             all_stop_words=False,
         )
 
-    # Relative cutoff avoids dropping matches when SQLite FTS5 clamps IDF to 1e-6 (df >= N/2).
-    top_score = max(row[2] for row in positive_rows)
-    min_score = top_score * relative_cutoff
+    # Relative cutoff per section avoids dropping matches when SQLite FTS5 clamps IDF to 1e-6
+    # (df >= N/2) and prevents a strong decision match from suppressing relevant constraints.
+    decision_rows = [row for row in positive_rows if row[1] == "decision"]
+    constraint_rows = [row for row in positive_rows if row[1] == "constraint"]
+    decision_min_score = (
+        max(row[2] for row in decision_rows) * relative_cutoff if decision_rows else 0.0
+    )
+    constraint_min_score = (
+        max(row[2] for row in constraint_rows) * relative_cutoff if constraint_rows else 0.0
+    )
 
     decision_by_id = {d.id: d for d in decisions}
     constraint_by_id = {c.id: c for c in constraints}
@@ -302,32 +337,33 @@ def search_entries(
     matched_decisions: list[DecisionMatch] = []
     matched_constraints: list[ConstraintMatch] = []
 
-    for entry_id, entry_type, score, snippet in positive_rows:
-        if score < min_score:
+    for entry_id, _entry_type, score, snippet in decision_rows:
+        if score < decision_min_score:
             continue
-        snippet_text = snippet or ""
-        if entry_type == "decision":
-            decision = decision_by_id.get(entry_id)
-            if decision is not None:
-                matched_decisions.append(
-                    DecisionMatch(
-                        entry=decision,
-                        score=score,
-                        is_deprecated=entry_id in deprecated_decisions,
-                        snippet=snippet_text,
-                    )
+        decision = decision_by_id.get(entry_id)
+        if decision is not None:
+            matched_decisions.append(
+                DecisionMatch(
+                    entry=decision,
+                    score=score,
+                    is_deprecated=entry_id in deprecated_decisions,
+                    snippet=snippet or "",
                 )
-        elif entry_type == "constraint":
-            constraint = constraint_by_id.get(entry_id)
-            if constraint is not None:
-                matched_constraints.append(
-                    ConstraintMatch(
-                        entry=constraint,
-                        score=score,
-                        is_deprecated=entry_id in deprecated_constraints,
-                        snippet=snippet_text,
-                    )
+            )
+
+    for entry_id, _entry_type, score, snippet in constraint_rows:
+        if score < constraint_min_score:
+            continue
+        constraint = constraint_by_id.get(entry_id)
+        if constraint is not None:
+            matched_constraints.append(
+                ConstraintMatch(
+                    entry=constraint,
+                    score=score,
+                    is_deprecated=entry_id in deprecated_constraints,
+                    snippet=snippet or "",
                 )
+            )
 
     _sort_matches(matched_constraints)
     _sort_matches(matched_decisions)
@@ -350,7 +386,7 @@ def search_store(
     Args:
         store: Open mementic store to query.
         query_terms: Raw query strings or keywords.
-        relative_cutoff: Minimum score fraction relative to the top match across sections.
+        relative_cutoff: Minimum score fraction relative to the top match within each section.
 
     Returns:
         A ``StoreSearchResult`` containing ranked matches and successor maps.

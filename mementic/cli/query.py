@@ -7,10 +7,13 @@ agent-enforcement contract. JSON mode skips that line.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
-from typer.core import TyperGroup
+from typer.core import TyperCommand, TyperGroup
+
+if TYPE_CHECKING:
+    from typer._click import Context as ClickContext
 
 from mementic.cli import context
 from mementic.cli.query_files import files
@@ -31,12 +34,29 @@ _STOP_WORDS_HINT = (
 )
 
 
+class _DefaultQueryContext(typer.Context):
+    """Context for the hidden default query command that hides ``_query`` from paths."""
+
+    @property
+    def command_path(self) -> str:
+        """Attribute usage and error paths to ``mementic query`` instead of ``_query``."""
+        if self.parent is not None:
+            return self.parent.command_path
+        return super().command_path
+
+
+class _DefaultQueryCommand(TyperCommand):
+    """Hidden default command whose usage and error output attribute to ``mementic query``."""
+
+    context_class = _DefaultQueryContext
+
+
 class QueryTyperGroup(TyperGroup):
     """Command group that routes free-text queries to the hidden default command."""
 
     DEFAULT_COMMAND_NAME: str = "_query"
 
-    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+    def parse_args(self, ctx: ClickContext, args: list[str]) -> list[str]:
         """Route non-subcommand invocations and option-first queries to ``_query``."""
         if args and args[0] not in ("-h", "--help") and args[0] not in self.commands:
             args = [self.DEFAULT_COMMAND_NAME, *args]
@@ -245,13 +265,20 @@ def _run_query(
             compact=compact,
         )
         return
+    if max_tokens is not None:
+        typer.echo(
+            "Error: --max-tokens only applies to context-pack output "
+            "(-c/--compact, --json, or `query keywords`).",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     _run_human_search(terms, show_snippets=show_snippets)
 
 
-@query_app.command(name="_query", hidden=True)
+@query_app.command(name="_query", hidden=True, cls=_DefaultQueryCommand)
 def _query(
-    terms: list[str] = typer.Argument(
-        ..., help="Search terms or natural-language question (e.g. 'how do we handle auth')"
+    terms: list[str] | None = typer.Argument(
+        None, help="Search terms or natural-language question (e.g. 'how do we handle auth')"
     ),
     max_tokens: int | None = typer.Option(
         None,
@@ -267,6 +294,13 @@ def _query(
     ),
 ) -> None:
     """Search constraints and decisions by natural-language question or keywords."""
+    if not terms:
+        typer.echo(
+            "Error: Missing search terms. "
+            "Usage: mementic query [-c/--compact] [--json] <topic or question>",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     _run_query(
         terms,
         max_tokens=max_tokens,

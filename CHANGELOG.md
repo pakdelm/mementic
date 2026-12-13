@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an error naming the owning graph and the command to run.
 - Spec 51: context packs rank results via FTS5 BM25 without the 3-item per-section floor, filtering weak hits via a 0.25 relative BM25 score cutoff, include decision titles in pack output, and the enforcement template, `AGENTS.md`, and `README.md` standardize on `mementic query -c <topic or question>`.
 
+### Deprecated
+
+- Spec 51: legacy keyword-ranking exports in `mementic/context/ranking.py` (`MIN_SHOWN_PER_SECTION` — now `0` — `document_frequencies`, `idf_weights`, and `rank_keyword_section`) remain exported for `0.5.x` backward compatibility and are deprecated.
+
 ## [0.5.4] - 2026-11-27
 
 - Merge pull request #15 from pakdelm/spec/48-batched-file-queries-standalone

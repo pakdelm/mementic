@@ -1642,3 +1642,43 @@ class TestUnifiedQuery:
 
         assert bad_tokens.exit_code == 2
         assert "--max-tokens" in _strip_ansi(bad_tokens.stderr or bad_tokens.stdout)
+
+    def test_missing_terms_does_not_leak_internal_command_name(self) -> None:
+        """Missing terms and help/option errors never leak the hidden ``_query`` name."""
+        compact_empty = runner.invoke(app, ["query", "-c"])
+        json_empty = runner.invoke(app, ["query", "--json"])
+        compact_help = runner.invoke(app, ["query", "-c", "--help"])
+        unknown_opt = runner.invoke(app, ["query", "--unknown-flag", "jwt"])
+
+        for result in (compact_empty, json_empty):
+            output = _strip_ansi(result.output)
+            assert result.exit_code == 2
+            assert "_query" not in output
+            assert "mementic query" in output
+
+        assert compact_help.exit_code == 0
+        assert "_query" not in _strip_ansi(compact_help.output)
+
+        assert unknown_opt.exit_code == 2
+        assert "_query" not in _strip_ansi(unknown_opt.output)
+
+    def test_max_tokens_rejected_in_default_human_mode_and_allowed_in_pack_modes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``--max-tokens`` errors in default human search and works in pack modes."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            human = runner.invoke(app, ["query", "--max-tokens", "5", "jwt"])
+            kw = runner.invoke(app, ["query", "keywords", "--max-tokens", "5", "jwt"])
+            compact = runner.invoke(app, ["query", "-c", "--max-tokens", "5", "jwt"])
+            as_json = runner.invoke(app, ["query", "--json", "--max-tokens", "5", "jwt"])
+
+        assert human.exit_code == 2
+        human_err = _strip_ansi(human.stderr or human.output)
+        assert "--max-tokens" in human_err
+        assert "context-pack" in human_err
+
+        assert kw.exit_code == 0, f"stderr: {kw.stderr}"
+        assert compact.exit_code == 0, f"stderr: {compact.stderr}"
+        assert as_json.exit_code == 0, f"stderr: {as_json.stderr}"

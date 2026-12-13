@@ -278,6 +278,13 @@ If any of that sounds like fun to fix, contributions are welcome. See
 | `mementic list [decisions\|constraints\|entities]` | List everything |
 | `mementic log [-n N]` | Recent changes |
 
+For a single-word query that matches a `query` subcommand name (`file`, `files`,
+`stats`, `keywords`, `search`), prefix it with `--` (for example,
+`mementic query -- search`). Multi-word quoted queries such as
+`mementic query "file permissions"` route to search automatically, whereas
+quoting a single word like `mementic query "search"` still invokes the
+subcommand because the shell strips quotes before `mementic` sees the arguments.
+
 ## Storage
 
 Everything lives in one SQLite file at `.mementic/graph.db`, schema v5
