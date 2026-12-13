@@ -1120,6 +1120,23 @@ class TestAddDecisionAutoResolve:
         assert "Added decision some-decision" in output
         assert "accepted" not in output.lower()
 
+    def test_rejects_dot_entity_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Passing -e . exits 1 with an actionable error and writes nothing."""
+        monkeypatch.chdir(tmp_path)
+
+        store = _make_store()
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(
+                app,
+                ["add", "decision", "Title", "-r", "Why", "-e", "."],
+            )
+
+        assert result.exit_code == 1
+        output = _strip_ansi(result.stdout + result.stderr)
+        assert "omit --entity" in output
+        assert store.get_live_decisions() == []
+        assert store.stats()["paths"] == 0
+
 
 class TestAddConstraintAutoResolve:
     """Tests for `mementic add constraint` auto-resolve rules."""
@@ -1255,6 +1272,26 @@ class TestAddConstraintAutoResolve:
         c = store.get_constraint("handlers-must-validate-input")
         assert c is not None
         assert c.paths == ["src/api.py", "src/services"]
+
+    @pytest.mark.parametrize("bad_entity", [".", "./", ""])
+    def test_rejects_dot_or_empty_entity_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_entity: str
+    ) -> None:
+        """Passing -e ., -e ./, or -e '' exits 1 with an actionable error and writes nothing."""
+        monkeypatch.chdir(tmp_path)
+
+        store = _make_store()
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(
+                app,
+                ["add", "constraint", "Rule", "-e", bad_entity],
+            )
+
+        assert result.exit_code == 1
+        output = _strip_ansi(result.stdout + result.stderr)
+        assert "omit --entity" in output
+        assert store.get_live_constraints() == []
+        assert store.stats()["paths"] == 0
 
     def test_query_retrieves_pathless_and_path_bound_constraints(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

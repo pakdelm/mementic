@@ -170,6 +170,31 @@ def test_add_constraint_defaults_to_no_paths(store: MementicStore) -> None:
     assert store.stats()["paths"] == 0
 
 
+@pytest.mark.parametrize("bad_path", [".", "./", "", "   "])
+def test_add_constraint_rejects_dot_or_empty_path(store: MementicStore, bad_path: str) -> None:
+    with pytest.raises(ValueError, match="omit --entity"):
+        EntryWriter(store).add_constraint(
+            description="All handlers must be stateless",
+            paths=[bad_path],
+        )
+
+    assert store.get_live_constraints() == []
+    assert store.stats()["paths"] == 0
+
+
+@pytest.mark.parametrize("bad_path", [".", "./", ""])
+def test_add_decision_rejects_dot_or_empty_path(store: MementicStore, bad_path: str) -> None:
+    with pytest.raises(ValueError, match="omit --entity"):
+        EntryWriter(store).add_decision(
+            title="Use JWT Auth",
+            rationale="Token-based authentication for APIs",
+            paths=[bad_path],
+        )
+
+    assert store.get_live_decisions() == []
+    assert store.stats()["paths"] == 0
+
+
 def test_add_decision_rejects_existing_constraint_slug(store: MementicStore) -> None:
     store.add_constraint(
         entry_id="shared-id",

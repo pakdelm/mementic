@@ -18,6 +18,9 @@ MISSING_DECISION_MESSAGE: str = "enforcing decision '{decision_id}' does not exi
 MISSING_SUCCESSOR_DETAIL: str = "not found"
 DEPRECATED_SUCCESSOR_DETAIL: str = "is deprecated; name a live entry"
 SELF_SUCCESSOR_DETAIL: str = "is being deprecated in the same command"
+INVALID_ENTITY_PATH_MESSAGE: str = (
+    "Entity path '.' or empty path is not valid; omit --entity for repo-wide rules."
+)
 
 
 class EntryKind(StrEnum):
@@ -106,6 +109,27 @@ def word_overlap(text_a: str, text_b: str) -> float:
     return len(words_a & words_b) / len(words_a | words_b)
 
 
+def _validate_paths(paths: Sequence[str]) -> list[str]:
+    """Validate entity paths before writing, rejecting empty or root '.' paths.
+
+    Args:
+        paths: Entity paths to validate.
+
+    Returns:
+        The validated paths as a list.
+
+    Raises:
+        ValueError: If any path is empty/whitespace or resolves to '.'.
+    """
+    validated: list[str] = []
+    for raw in paths:
+        stripped = raw.strip()
+        if not stripped or stripped.rstrip("/\\") == ".":
+            raise ValueError(INVALID_ENTITY_PATH_MESSAGE)
+        validated.append(raw)
+    return validated
+
+
 class EntryWriter:
     """Record decisions, constraints, and deprecations against a store.
 
@@ -143,6 +167,7 @@ class EntryWriter:
         entry_id = slugify(title, max_length=DECISION_ID_MAX_LENGTH)
         if not entry_id:
             raise ValueError("title must contain at least one letter or digit")
+        validated_paths = _validate_paths(paths)
         with self._store.transaction():
             outcome, tombstone_at = self._auto_resolve(EntryKind.DECISION, entry_id, rationale)
             if outcome is not AddOutcome.DUPLICATE:
@@ -151,7 +176,7 @@ class EntryWriter:
                     title=title,
                     rationale=rationale,
                     created_at=self._successor_created_at(tombstone_at),
-                    paths=list(paths),
+                    paths=validated_paths,
                 )
         return AddResult(
             kind=EntryKind.DECISION,
@@ -192,6 +217,7 @@ class EntryWriter:
         )
         if not entry_id:
             raise ValueError("description or --id must contain a letter or digit")
+        validated_paths = _validate_paths(paths)
         if enforced_by and self._store.get_decision(enforced_by) is None:
             raise MissingDecisionError(enforced_by)
 
@@ -203,7 +229,7 @@ class EntryWriter:
                     description=description,
                     enforced_by=enforced_by,
                     created_at=self._successor_created_at(tombstone_at),
-                    paths=list(paths),
+                    paths=validated_paths,
                 )
         return AddResult(
             kind=EntryKind.CONSTRAINT,

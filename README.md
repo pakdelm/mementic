@@ -157,10 +157,13 @@ The commands agents need:
 
 `--entity` takes a file or directory path and can be repeated. It is optional
 for both decisions and constraints (omit it for repo-wide rules; pass a file or
-directory path to scope rules for `mementic check` and `query file`).
-`--rationale` is required on `add decision`: it is the justification text the
-context pack shows later. The short forms are `-e` and `-r`, except on
-`deprecate`, where `-r` means `--reason`.
+directory path to scope rules for `mementic check` and `query file`). Pathless
+(repo-wide) rules are retrieved via `mementic query` and are not listed by
+`mementic check` or `mementic query file` / `query files`, which only match
+rules bound to files or ancestor directories. `--rationale` is required on
+`add decision`: it is the justification text the context pack shows later. The
+short forms are `-e` and `-r`, except on `deprecate`, where `-r` means
+`--reason`.
 
 `mementic query` and `query file` both take `--json` for scripts and `--compact`
 (`-c`) for plain text. `query files` takes `--compact` (`-c`) and

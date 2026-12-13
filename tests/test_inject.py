@@ -71,8 +71,8 @@ def test_load_template_omits_mandatory_file_gate_and_notes_optional_entity() -> 
     assert "File gate" not in template
     assert "query file" not in template
     assert "query files" not in template
-    assert "optional" in template
-    assert "--entity" in template or "-e" in template
+    assert "pass optional" in template
+    assert "`--entity` / `-e PATH`" in template
 
 
 def test_load_template_uses_unified_query_command() -> None:
