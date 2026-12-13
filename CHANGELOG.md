@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Spec 51: legacy keyword-ranking exports in `mementic/context/ranking.py` (`MIN_SHOWN_PER_SECTION` — now `0` — `document_frequencies`, `idf_weights`, and `rank_keyword_section`) remain exported for `0.5.x` backward compatibility and are deprecated.
 
+## [0.5.5] - 2026-12-13
+
+- Merge pull request #21 from pakdelm/feat/skill
+- Merge pull request #20 from pakdelm/spec/51-keyword-relevance-filtering
+- Merge pull request #19 from pakdelm/fix/agy-agent-tools-and-models
+- Merge pull request #18 from pakdelm/fix/agy-orchestrator-discovery
+- Merge pull request #17 from pakdelm/refactor/harness-agnostic-agents
+
 ## [0.5.4] - 2026-11-27
 
 - Merge pull request #15 from pakdelm/spec/48-batched-file-queries-standalone
