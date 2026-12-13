@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import inspect
 import re
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -11,14 +10,12 @@ import pytest
 from mementic.context import (
     CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
     CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
-    DEAD_PATH_GRACE_HOURS,
     FIELD_WEIGHT_DESCRIPTION,
     FIELD_WEIGHT_RATIONALE,
     FIELD_WEIGHT_TITLE,
     ContextPackResult,
     build_context_pack,
     document_frequencies,
-    drop_dead_path_entries,
     format_constraint_line,
     format_context_pack_json,
     format_evolution,
@@ -1264,204 +1261,39 @@ class TestFormatContextPackKeywordRanking:
         )
 
 
-class TestDropDeadPathEntries:
-    def _always_missing(self, path: str) -> bool:
-        return False
-
-    def _always_present(self, path: str) -> bool:
-        return True
-
-    def test_ghost_bound_entry_dropped(self) -> None:
-        """Every bound path missing + past grace window -> dropped."""
-        ghost = make_constraint(
-            id="c-ghost",
-            description="old rule on a deleted file",
-            ts="2020-01-01T00:00:00Z",
-            paths=["mementic/graph.py"],
-        )
-        kept = drop_dead_path_entries(
-            [ghost],
-            path_exists=self._always_missing,
-            now="2026-01-01T00:00:00+00:00",
-        )
-        assert kept == []
-
-    def test_fresh_entry_with_uncommitted_path_survives(self) -> None:
-        """Grace guard: entries younger than 24h are exempt."""
-        fresh_ts = utc_now()
-        fresh = make_constraint(
-            id="c-fresh",
-            description="brand new rule",
-            ts=fresh_ts,
-            paths=["src/not_committed_yet.py"],
-        )
-        kept = drop_dead_path_entries(
-            [fresh],
-            path_exists=self._always_missing,
-            now=fresh_ts,
-        )
-        assert kept == [fresh]
-
-    def test_entry_with_live_path_survives(self) -> None:
-        mixed = make_decision(
-            id="d-mixed",
-            ts="2020-01-01T00:00:00Z",
-            paths=["mementic/graph.py", "mementic/format.py"],
-        )
-        kept = drop_dead_path_entries(
-            [mixed],
-            path_exists=lambda p: p == "mementic/format.py",
-            now="2026-01-01T00:00:00+00:00",
-        )
-        assert kept == [mixed]
-
-    def test_entry_without_paths_never_dropped(self) -> None:
-        unbound = make_decision(
-            id="d-unbound",
-            ts="2020-01-01T00:00:00Z",
-            paths=[],
-        )
-        kept = drop_dead_path_entries(
-            [unbound],
-            path_exists=self._always_missing,
-            now="2026-01-01T00:00:00+00:00",
-        )
-        assert kept == [unbound]
-
-    def test_grace_window_boundary_uses_store_clock_constant(self) -> None:
-        """An entry just inside the cutoff survives; just outside is dropped."""
-        now = datetime.now(timezone.utc)
-        inside = make_constraint(
-            id="c-inside",
-            ts=(now - timedelta(hours=DEAD_PATH_GRACE_HOURS - 1)).isoformat(),
-            paths=["gone.py"],
-        )
-        outside = make_constraint(
-            id="c-outside",
-            ts=(now - timedelta(hours=DEAD_PATH_GRACE_HOURS + 1)).isoformat(),
-            paths=["gone.py"],
-        )
-        kept = drop_dead_path_entries(
-            [inside, outside],
-            path_exists=self._always_missing,
-            now=now.isoformat(),
-        )
-        assert [e.id for e in kept] == ["c-inside"]
-
-    def test_unparseable_created_at_fails_open(self) -> None:
-        """Garbage created_at counts as inside the grace window (fail open).
-
-        Fresh-work protection is the point of the guard: a malformed stamp
-        must never cause a drop.
-        """
-        garbage = make_constraint(
-            id="c-garbage",
-            ts="not-a-timestamp",
-            paths=["deleted/gone.py"],
-        )
-        kept = drop_dead_path_entries(
-            [garbage],
-            path_exists=self._always_missing,
-            now="2026-01-01T00:00:00+00:00",
-        )
-        assert kept == [garbage]
-
-    def test_defaults_to_real_filesystem_checks(self) -> None:
-        """With a base_dir anchor, Path.exists decides."""
-        existing = make_constraint(
-            id="c-real",
-            ts="2020-01-01T00:00:00Z",
-            paths=["pyproject.toml"],
-        )
-        missing = make_constraint(
-            id="c-missing",
-            ts="2020-01-01T00:00:00Z",
-            paths=["no/such/file_really.py"],
-        )
-        repo_root = Path(__file__).resolve().parent.parent
-        kept = drop_dead_path_entries([existing, missing], base_dir=repo_root)
-        assert [e.id for e in kept] == ["c-real"]
-
-
-class TestBaseDirPathResolution:
-    """Repo-relative bound paths must resolve against base_dir, not CWD."""
-
-    def test_relative_paths_resolve_against_base_dir_not_cwd(
+class TestMissingPathSurvival:
+    def test_old_entries_with_all_missing_paths_survive_keyword_pack_with_missing_marker(
         self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        repo = tmp_path / "repo"
-        (repo / "src").mkdir(parents=True)
-        (repo / "src" / "foo.py").write_text("x = 1", encoding="utf-8")
-        elsewhere = tmp_path / "elsewhere"
-        elsewhere.mkdir()
-        monkeypatch.chdir(elsewhere)  # process CWD deliberately lacks the file
-        entry = make_constraint(
-            id="c-bound",
-            ts="2020-01-01T00:00:00Z",
-            paths=["src/foo.py"],
-        )
-        kept = drop_dead_path_entries(
-            [entry],
-            base_dir=repo,
-            now="2026-01-01T00:00:00+00:00",
-        )
-        assert kept == [entry]
-
-    def test_missing_liveness_anchor_is_rejected(self) -> None:
-        entry = make_constraint(
-            id="c-bound",
-            ts="2020-01-01T00:00:00Z",
-            paths=["src/foo.py"],
-        )
-        with pytest.raises(ValueError, match="path_exists or base_dir"):
-            drop_dead_path_entries([entry])
-
-    def test_absolute_bound_paths_bypass_base_dir(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        absolute_file = tmp_path / "abs.py"
-        absolute_file.write_text("x = 1", encoding="utf-8")
-        elsewhere = tmp_path / "elsewhere"
-        elsewhere.mkdir()
-        monkeypatch.chdir(elsewhere)
-        entry = make_constraint(
-            id="c-abs",
-            ts="2020-01-01T00:00:00Z",
-            paths=[str(absolute_file)],
-        )
-        kept = drop_dead_path_entries(
-            [entry],
-            base_dir=tmp_path / "no-such-repo",
-            now="2026-01-01T00:00:00+00:00",
-        )
-        assert kept == [entry]
-
-
-class TestDeadPathDropInPacks:
-    def test_ghost_bound_entry_excluded_from_pack(self) -> None:
-        ghost = make_constraint(
+        old_c = make_constraint(
             id="c-ghost",
             description="argon2 rule on a deleted file",
             ts="2020-01-01T00:00:00Z",
             paths=["deleted/ghost.py"],
         )
+        old_d = make_decision(
+            id="d-ghost",
+            title="Use argon2",
+            rationale="Password hashing choice",
+            ts="2020-01-01T00:00:00Z",
+            paths=["deleted/decision.py"],
+        )
         result = build_pack(
-            [],
-            [ghost],
+            [old_d],
+            [old_c],
             9999,
             9999,
             keywords=["argon2"],
-            path_exists=lambda p: False,
+            path_exists=lambda _p: False,
         )
-        assert result.stats.matched_constraints == 0
-        assert "#c-ghost" not in result.text
+        assert [c.id for c in result.constraints] == ["c-ghost"]
+        assert [d.id for d in result.decisions] == ["d-ghost"]
+        assert result.stats.matched_constraints == 1
+        assert result.stats.matched_decisions == 1
+        assert "bound: deleted/ghost.py (missing)" in result.text
+        assert "affects: deleted/decision.py (missing)" in result.text
 
-    def test_ghost_paths_do_not_count_toward_idf_corpus(self) -> None:
-        """Dropped ghosts are excluded before document frequencies."""
+    def test_missing_path_entries_participate_in_keyword_matching_and_idf_corpus(self) -> None:
         live = make_constraint(
             id="c-live",
             description="argon2 hashing",
@@ -1484,12 +1316,222 @@ class TestDeadPathDropInPacks:
             9999,
             9999,
             keywords=["argon2"],
-            path_exists=lambda p: False,
+            path_exists=lambda _p: False,
         )
-        # If the ghost counted toward the corpus, df("argon2")=N=2 would
-        # zero its idf and gate out the survivor entirely.
-        assert [c.id for c in result.constraints] == ["c-live"]
-        assert result.stats.matched_constraints == 1
+        assert {c.id for c in result.constraints} == {"c-live", "c-ghost"}
+        assert result.stats.matched_constraints == 2
+        assert "bound: deleted/ghost.py (missing)" in result.text
+
+    def test_pathless_entries_survive_unchanged(self) -> None:
+        unbound_c = make_constraint(
+            id="c-unbound",
+            description="argon2 global constraint",
+            ts="2020-01-01T00:00:00Z",
+            paths=[],
+        )
+        unbound_d = make_decision(
+            id="d-unbound",
+            title="Argon2 globally",
+            rationale="Applies everywhere",
+            ts="2020-01-01T00:00:00Z",
+            paths=[],
+        )
+        result = build_pack(
+            [unbound_d],
+            [unbound_c],
+            9999,
+            9999,
+            keywords=["argon2"],
+            path_exists=lambda _p: False,
+        )
+        assert [c.id for c in result.constraints] == ["c-unbound"]
+        assert [d.id for d in result.decisions] == ["d-unbound"]
+        assert "- argon2 global constraint (#c-unbound)" in result.text
+        assert "- Argon2 globally: Applies everywhere (#d-unbound)" in result.text
+        assert "(missing)" not in result.text
+
+    def test_mixed_existing_and_missing_paths_annotate_only_missing(self) -> None:
+        mixed_c = make_constraint(
+            id="c-mixed",
+            description="argon2 constraint",
+            ts="2020-01-01T00:00:00Z",
+            paths=["src/live.py", "src/old.py"],
+        )
+        mixed_d = make_decision(
+            id="d-mixed",
+            title="Use argon2",
+            rationale="Hash passwords",
+            ts="2020-01-01T00:00:00Z",
+            paths=["src/live.py", "src/gone.py"],
+        )
+        result = build_pack(
+            [mixed_d],
+            [mixed_c],
+            9999,
+            9999,
+            keywords=["argon2"],
+            path_exists=lambda p: p == "src/live.py",
+        )
+        assert "bound: src/live.py, src/old.py (missing)" in result.text
+        assert "affects: src/live.py, src/gone.py (missing)" in result.text
+
+    def test_all_existing_paths_render_without_missing_marker(self) -> None:
+        live_c = make_constraint(
+            id="c-live",
+            description="argon2 constraint",
+            ts="2020-01-01T00:00:00Z",
+            paths=["src/live.py"],
+        )
+        result = build_pack(
+            [],
+            [live_c],
+            9999,
+            9999,
+            keywords=["argon2"],
+            path_exists=lambda _p: True,
+        )
+        assert "bound: src/live.py)" in result.text
+        assert "(missing)" not in result.text
+
+    def test_old_entries_with_all_missing_paths_survive_recency_fallback(self) -> None:
+        old_c = make_constraint(
+            id="c-old",
+            description="Keep old rule",
+            ts="2020-01-01T00:00:00Z",
+            paths=["deleted/rule.py"],
+        )
+        old_d = make_decision(
+            id="d-old",
+            title="Old decision",
+            rationale="Historical context",
+            ts="2020-01-01T00:00:00Z",
+            paths=["deleted/decision.py"],
+        )
+        result = build_pack(
+            [old_d],
+            [old_c],
+            9999,
+            9999,
+            keywords=None,
+            path_exists=lambda _p: False,
+        )
+        assert [c.id for c in result.constraints] == ["c-old"]
+        assert [d.id for d in result.decisions] == ["d-old"]
+        assert "bound: deleted/rule.py (missing)" in result.text
+        assert "affects: deleted/decision.py (missing)" in result.text
+
+
+class TestBaseDirPathResolution:
+    """Repo-relative bound paths resolve against base_dir, not CWD."""
+
+    def test_relative_paths_resolve_against_base_dir_not_cwd(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        repo = tmp_path / "repo"
+        (repo / "src").mkdir(parents=True)
+        (repo / "src" / "foo.py").write_text("x = 1", encoding="utf-8")
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        entry = make_constraint(
+            id="c-bound",
+            description="Bound path rule",
+            ts="2020-01-01T00:00:00Z",
+            paths=["src/foo.py", "src/missing.py"],
+        )
+        result = build_context_pack(
+            [],
+            [entry],
+            9999,
+            9999,
+            keywords=["bound"],
+            base_dir=repo,
+        )
+        assert "bound: src/foo.py, src/missing.py (missing)" in result.text
+
+    def test_absolute_bound_paths_bypass_base_dir(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        absolute_file = tmp_path / "abs.py"
+        absolute_file.write_text("x = 1", encoding="utf-8")
+        missing_abs = tmp_path / "missing_abs.py"
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        present_entry = make_constraint(
+            id="c-abs-present",
+            description="Absolute present path rule",
+            ts="2020-01-01T00:00:00Z",
+            paths=[str(absolute_file)],
+        )
+        missing_entry = make_constraint(
+            id="c-abs-missing",
+            description="Absolute missing path rule",
+            ts="2020-01-01T00:00:00Z",
+            paths=[str(missing_abs)],
+        )
+        result = build_context_pack(
+            [],
+            [present_entry, missing_entry],
+            9999,
+            9999,
+            keywords=["absolute"],
+            base_dir=tmp_path / "no-such-repo",
+        )
+        lines = {
+            line.split(" (#")[1].split(",")[0]: line
+            for line in result.text.splitlines()
+            if line.startswith("- ")
+        }
+        assert "(missing)" not in lines["c-abs-present"]
+        assert lines["c-abs-missing"].endswith("(missing))")
+
+    def test_explicit_path_exists_overrides_base_dir(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        (repo / "src").mkdir(parents=True)
+        (repo / "src" / "foo.py").write_text("x = 1", encoding="utf-8")
+        entry = make_constraint(
+            id="c-override",
+            description="Override predicate rule",
+            ts="2020-01-01T00:00:00Z",
+            paths=["src/foo.py"],
+        )
+        result = build_context_pack(
+            [],
+            [entry],
+            9999,
+            9999,
+            keywords=["override"],
+            path_exists=lambda _p: False,
+            base_dir=repo,
+        )
+        assert "bound: src/foo.py (missing)" in result.text
+
+    @pytest.mark.parametrize("keywords", [None, ["anchor"]])
+    def test_omitting_path_exists_and_base_dir_skips_probing_without_raising(
+        self,
+        keywords: list[str] | None,
+    ) -> None:
+        entry = make_constraint(
+            id="c-no-anchor",
+            description="Anchor omitted rule",
+            ts="2020-01-01T00:00:00Z",
+            paths=["never/checked.py"],
+        )
+        result = build_context_pack(
+            [],
+            [entry],
+            9999,
+            9999,
+            keywords=keywords,
+        )
+        assert [c.id for c in result.constraints] == ["c-no-anchor"]
+        assert "bound: never/checked.py)" in result.text
+        assert "(missing)" not in result.text
 
 
 class TestDefaultBudgets:

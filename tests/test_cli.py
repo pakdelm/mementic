@@ -17,7 +17,6 @@ from typer.testing import CliRunner
 
 from mementic.cli import app
 from mementic.cli.views import format_successor_cell
-from mementic.context import DEAD_PATH_GRACE_HOURS
 from mementic.paths import ProjectPaths
 from mementic.store import MementicStore
 
@@ -755,6 +754,165 @@ class TestQueryKeywordsJson:
         assert "0 of 0" in data["summary"] or data["summary"].startswith("0")
 
 
+class TestQueryMissingPaths:
+    """Tests for missing-path survival and (missing) annotation in CLI queries."""
+
+    @staticmethod
+    def _seed_missing_path_store(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> tuple[MementicStore, ProjectPaths]:
+        monkeypatch.chdir(tmp_path)
+        live_file = tmp_path / "src" / "live.py"
+        live_file.parent.mkdir(parents=True, exist_ok=True)
+        live_file.write_text("# live\n", encoding="utf-8")
+
+        old_stamp = (datetime.now(UTC) - timedelta(hours=30)).isoformat()
+        store = _make_store()
+        _seed_decision(
+            store,
+            "d-missing",
+            title="Zephyr missing decision",
+            rationale="Keep missing-bound decisions visible",
+            created_at=old_stamp,
+            paths=["src/gone_d.py"],
+        )
+        _seed_constraint(
+            store,
+            "c-missing",
+            description="Zephyr missing constraint",
+            created_at=old_stamp,
+            paths=["src/gone_c.py"],
+        )
+        _seed_constraint(
+            store,
+            "c-mixed",
+            description="Zephyr mixed constraint",
+            created_at=old_stamp,
+            paths=["src/live.py", "src/gone_mixed.py"],
+        )
+        _seed_constraint(
+            store,
+            "c-pathless",
+            description="Zephyr pathless constraint",
+            created_at=old_stamp,
+            paths=[],
+        )
+        _seed_decision(
+            store,
+            "d-deprecated",
+            title="Zephyr deprecated decision",
+            rationale="Superseded rule",
+            created_at=old_stamp,
+            paths=["src/gone_dep.py"],
+        )
+        _seed_constraint(
+            store,
+            "c-deprecated",
+            description="Zephyr deprecated constraint",
+            created_at=old_stamp,
+            paths=["src/gone_dep.py"],
+        )
+        store.deprecate("decision", "d-deprecated")
+        store.deprecate("constraint", "c-deprecated")
+        return store, ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
+
+    def test_query_compact_returns_missing_path_entries_with_annotation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """query -c returns old missing-bound entries with (missing) and omits deprecated."""
+        store, paths = self._seed_missing_path_store(tmp_path, monkeypatch)
+        with (
+            patch("mementic.cli.context.resolve_paths", return_value=paths),
+            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
+        ):
+            result = runner.invoke(app, ["query", "-c", "zephyr"])
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        output = _strip_ansi(result.stdout)
+        assert "d-missing" in output
+        assert "c-missing" in output
+        assert "c-mixed" in output
+        assert "c-pathless" in output
+        assert "affects: src/gone_d.py (missing)" in output
+        assert "bound: src/gone_c.py (missing)" in output
+        assert "bound: src/live.py, src/gone_mixed.py (missing)" in output
+        assert "d-deprecated" not in output
+        assert "c-deprecated" not in output
+
+    def test_query_json_returns_missing_path_entries_with_raw_paths(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """query --json returns old missing-bound entries with raw paths and unchanged schema."""
+        store, paths = self._seed_missing_path_store(tmp_path, monkeypatch)
+        with (
+            patch("mementic.cli.context.resolve_paths", return_value=paths),
+            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
+        ):
+            result = runner.invoke(app, ["query", "--json", "zephyr"])
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        data = json.loads(result.stdout)
+        assert set(data.keys()) == {"summary", "constraints", "decisions"}
+
+        c_by_id = {item["id"]: item for item in data["constraints"]}
+        d_by_id = {item["id"]: item for item in data["decisions"]}
+        assert set(c_by_id.keys()) == {"c-missing", "c-mixed", "c-pathless"}
+        assert set(d_by_id.keys()) == {"d-missing"}
+        assert "c-deprecated" not in c_by_id
+        assert "d-deprecated" not in d_by_id
+
+        for c_item in data["constraints"]:
+            assert set(c_item.keys()) == {"id", "description", "entities"}
+        for d_item in data["decisions"]:
+            assert set(d_item.keys()) == {"id", "title", "rationale", "entities"}
+
+        assert c_by_id["c-missing"]["entities"] == ["src/gone_c.py"]
+        assert c_by_id["c-mixed"]["entities"] == ["src/live.py", "src/gone_mixed.py"]
+        assert c_by_id["c-pathless"]["entities"] == []
+        assert d_by_id["d-missing"]["entities"] == ["src/gone_d.py"]
+
+    def test_query_keywords_compact_returns_missing_path_entries(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """query keywords -c returns missing-bound entries with (missing) and omits deprecated."""
+        store, paths = self._seed_missing_path_store(tmp_path, monkeypatch)
+        with (
+            patch("mementic.cli.context.resolve_paths", return_value=paths),
+            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
+        ):
+            result = runner.invoke(app, ["query", "keywords", "zephyr", "-c"])
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        output = _strip_ansi(result.stdout)
+        assert "d-missing" in output
+        assert "c-missing" in output
+        assert "bound: src/gone_c.py (missing)" in output
+        assert "affects: src/gone_d.py (missing)" in output
+        assert "d-deprecated" not in output
+        assert "c-deprecated" not in output
+
+    def test_query_keywords_panel_renders_missing_path_entries(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Default query keywords panel includes missing-bound entries and (missing) markers."""
+        store, paths = self._seed_missing_path_store(tmp_path, monkeypatch)
+        with (
+            patch("mementic.cli.context.resolve_paths", return_value=paths),
+            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
+        ):
+            result = runner.invoke(app, ["query", "keywords", "zephyr"])
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        output = _strip_ansi(result.stdout)
+        assert "Context pack:" in output
+        assert "d-missing" in output
+        assert "c-missing" in output
+        assert "(missing)" in output
+        assert "d-deprecated" not in output
+        assert "c-deprecated" not in output
+
+
 class TestQueryFile:
     """Tests for ``mementic query file`` text and compact output."""
 
@@ -1296,13 +1454,13 @@ class TestAddConstraintAutoResolve:
     def test_query_retrieves_pathless_and_path_bound_constraints(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """query -c keeps pathless constraints past the grace window alongside live bound ones."""
+        """query -c retrieves pathless, live-bound, and missing-bound constraints."""
         monkeypatch.chdir(tmp_path)
         live_file = tmp_path / "src" / "api.py"
         live_file.parent.mkdir(parents=True, exist_ok=True)
         live_file.write_text("# api\n", encoding="utf-8")
 
-        old_stamp = (datetime.now(UTC) - timedelta(hours=DEAD_PATH_GRACE_HOURS + 5)).isoformat()
+        old_stamp = (datetime.now(UTC) - timedelta(hours=24 + 5)).isoformat()
         store = _make_store()
         _seed_constraint(
             store,
@@ -1339,7 +1497,8 @@ class TestAddConstraintAutoResolve:
         assert "old-pathless-handlers" in output
         assert "fresh-pathless-handlers-rule" in output
         assert "live-bound-handlers" in output
-        assert "dead-bound-handlers" not in output
+        assert "dead-bound-handlers" in output
+        assert "bound: src/deleted.py (missing)" in output
 
 
 class TestInitStub:

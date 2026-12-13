@@ -3,11 +3,9 @@
 from mementic.context.builder import (
     CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
     CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
-    DEAD_PATH_GRACE_HOURS,
     ContextPackResult,
     ContextPackStats,
     build_context_pack,
-    drop_dead_path_entries,
     split_pack_budget,
 )
 from mementic.context.ranking import (
@@ -45,7 +43,6 @@ from mementic.context.search import (
 __all__ = [
     "CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS",
     "CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS",
-    "DEAD_PATH_GRACE_HOURS",
     "DEFAULT_EVOLUTION_MAX_TOKENS",
     "FIELD_WEIGHT_DESCRIPTION",
     "FIELD_WEIGHT_RATIONALE",
@@ -61,7 +58,6 @@ __all__ = [
     "StoreSearchResult",
     "build_context_pack",
     "document_frequencies",
-    "drop_dead_path_entries",
     "format_constraint_line",
     "format_context_pack_json",
     "format_evolution",

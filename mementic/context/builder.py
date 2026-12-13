@@ -5,10 +5,9 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from mementic.context.ranking import (
     rank_and_truncate,
@@ -16,21 +15,16 @@ from mementic.context.ranking import (
 )
 from mementic.context.search import search_entries
 from mementic.models import Constraint, Decision
-from mementic.schema import utc_now
 from mementic.text import MAX_ENTITY_LIST_CHARS, truncate_entity_list
 
 CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS: int = 500
 CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS: int = 500
-
-DEAD_PATH_GRACE_HOURS: int = 24
 
 _MISSING_SUFFIX: str = " (missing)"
 _TRUNCATION_HINT: str = "refine keywords or raise --max-tokens"
 _ALL_STOP_WORDS_HINT: str = (
     "_No searchable terms left after removing common stop words. Try specific topic keywords._"
 )
-
-EntryT = TypeVar("EntryT", bound="Constraint | Decision")
 
 
 def split_pack_budget(total: int | None) -> tuple[int, int]:
@@ -131,67 +125,6 @@ def _compact_decision_line(
     if decision.title.strip():
         return f"- {decision.title}: {decision.rationale} (#{decision.id}{affects_suffix})"
     return f"- {decision.rationale} (#{decision.id}{affects_suffix})"
-
-
-def _try_parse_timestamp(value: str) -> datetime | None:
-    """Parse an ISO 8601 timestamp; ``None`` when unparseable."""
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
-
-
-def _parse_timestamp(value: str) -> datetime:
-    """Parse an ISO 8601 timestamp into an aware UTC datetime."""
-    parsed = _try_parse_timestamp(value)
-    if parsed is None:
-        return datetime.min.replace(tzinfo=timezone.utc)
-    return parsed
-
-
-def drop_dead_path_entries(
-    entries: Sequence[EntryT],
-    *,
-    path_exists: Callable[[str], bool] | None = None,
-    now: str | None = None,
-    base_dir: str | Path | None = None,
-) -> list[EntryT]:
-    """Drop entries whose every bound path has vanished from disk.
-
-    Entries with no bound paths always survive. An entry with at least one
-    existing path survives. Entries created within
-    :data:`DEAD_PATH_GRACE_HOURS` of ``now`` are exempt; unparseable
-    ``created_at`` stamps also count as inside the grace window.
-    """
-    if path_exists is not None:
-        exists = path_exists
-    elif base_dir is not None:
-        base = Path(base_dir)
-
-        def exists(path: str) -> bool:
-            return (base / path).exists()
-
-    else:
-        raise ValueError("path_exists or base_dir is required")
-
-    now_dt = _parse_timestamp(now if now is not None else utc_now())
-    cutoff = now_dt - timedelta(hours=DEAD_PATH_GRACE_HOURS)
-    kept: list[EntryT] = []
-    for entry in entries:
-        if not entry.paths:
-            kept.append(entry)
-            continue
-        if any(exists(path) for path in entry.paths):
-            kept.append(entry)
-            continue
-        created = _try_parse_timestamp(entry.created_at)
-        if created is not None and created < cutoff:
-            continue
-        kept.append(entry)
-    return kept
 
 
 @dataclass(kw_only=True)
@@ -321,21 +254,15 @@ def build_context_pack(
 ) -> ContextPackResult:
     """Build the context pack body plus shown/matched statistics.
 
-    Dead-path filtering applies to keyword packs; the no-keyword recency
-    fallback renders the caller's live set unchanged.
+    All caller-supplied live entries participate in ranking and rendering;
+    when ``path_exists`` or ``base_dir`` is provided, displayed missing
+    paths are suffixed with `` (missing)``.
     """
     stats = ContextPackStats()
     exists = _resolve_path_exists(path_exists, base_dir)
 
     if keywords:
-        live_constraints = drop_dead_path_entries(
-            constraints, path_exists=path_exists, base_dir=base_dir
-        )
-        live_decisions = drop_dead_path_entries(
-            decisions, path_exists=path_exists, base_dir=base_dir
-        )
-
-        search_result = search_entries(live_decisions, live_constraints, keywords)
+        search_result = search_entries(decisions, constraints, keywords)
         normalized_terms = search_result.normalized_terms
         display_terms = normalized_terms or keywords
         kw_summary = ", ".join(display_terms)
