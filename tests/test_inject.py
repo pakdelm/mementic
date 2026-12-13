@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from mementic.cli import _LAZY_COMMANDS
 from mementic.inject import (
     END_MARKER,
     START_MARKER,
@@ -55,22 +56,23 @@ def test_load_template_contains_cli_commands() -> None:
     template = load_template()
     for command in (
         "mementic query -c",
-        "query files",
+        "mementic check --base",
         "add decision",
         "add constraint",
         "deprecate",
-        "query file",
+        "history",
     ):
         assert command in template, f"Template missing reference to {command}"
 
 
-def test_load_template_uses_compact_flag_and_batch() -> None:
-    """Query commands use -c, and one batch covers exploration reads."""
+def test_load_template_omits_mandatory_file_gate_and_notes_optional_entity() -> None:
+    """The mandatory file gate is removed and --entity/-e is documented as optional."""
     template = load_template()
-    assert "mementic query -c <topic or question>" in template
-    assert "mementic query file <path> -c" in template
-    assert "mementic query files <path...> -c" in template
-    assert "at most one" in template
+    assert "File gate" not in template
+    assert "query file" not in template
+    assert "query files" not in template
+    assert "optional" in template
+    assert "--entity" in template or "-e" in template
 
 
 def test_load_template_uses_unified_query_command() -> None:
@@ -80,12 +82,29 @@ def test_load_template_uses_unified_query_command() -> None:
     assert "query keywords" not in template
 
 
-def test_load_template_keeps_four_steps_within_line_budget() -> None:
-    """The four numbered steps survive inside the approved 44-line budget."""
+def test_load_template_keeps_three_steps_within_line_budget() -> None:
+    """The three numbered steps survive inside the approved 44-line budget."""
     template = load_template()
 
-    assert re.findall(r"(?m)^(\d+)\.", template) == ["1", "2", "3", "4"]
+    assert re.findall(r"(?m)^(\d+)\.", template) == ["1", "2", "3"]
     assert len(template.splitlines()) <= 44
+
+
+def test_enforcement_commands_resolve_in_lazy_commands() -> None:
+    """Every mementic subcommand named in enforcement.md resolves in _LAZY_COMMANDS."""
+    template = load_template()
+    commands = set(re.findall(r"`mementic ([a-z][a-z0-9-]*)", template))
+    assert commands >= {"query", "check", "add", "deprecate", "history"}
+    assert commands <= set(_LAZY_COMMANDS)
+
+
+def test_agents_md_matches_enforcement_template() -> None:
+    """The repo AGENTS.md marker block stays byte-identical to the packaged template."""
+    repo_root = Path(__file__).resolve().parents[1]
+    agents_text = (repo_root / "AGENTS.md").read_text(encoding="utf-8")
+    start = agents_text.index(START_MARKER)
+    end = agents_text.index(END_MARKER) + len(END_MARKER)
+    assert agents_text[start:end] == load_template().strip()
 
 
 def test_sync_creates_missing_file(tmp_path: Path) -> None:

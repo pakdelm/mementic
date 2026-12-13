@@ -19,19 +19,15 @@ ops commands, meta discussion) need no query.
    focused query per sub-task. Echo the `[mementic: ...]` summary line
    verbatim in your response — it is the auditable trace of what mementic
    contributed.
-2. **File gate.** Before editing a file, run `mementic query file <path> -c`
-   for that path. Exploration reads of one task area may use at most one
-   `mementic query files <path...> -c` batch; locating files with grep/glob
-   needs no query and reading content without a query is not allowed. `-c` is
-   `--compact`; pass file paths, `:line` and `:symbol` suffixes are discarded.
-3. **Validate.** Do not write code that violates an active constraint. Cite
-   every entity you apply or reject as `[mementic: <id>]`. Before you report a
-   change done, run `mementic check --base origin/main` (or the branch's base
-   ref): it lists the live rules the diff touches, and does not verify the
-   change.
-4. **Record inline.** When you make a decision or establish a rule, run
+2. **Validate & check.** Do not write code that violates an active constraint.
+   Cite every entity you apply or reject as `[mementic: <id>]`. Before you
+   report a change done, run `mementic check --base origin/main` (or the
+   branch's base ref): it lists the live rules the diff touches, and does not verify
+   the change.
+3. **Record inline.** When you make a decision or establish a rule, run
    `mementic add decision TITLE -r "..."` or
-   `mementic add constraint DESC -e PATH` immediately — no gate. Deprecate
+   `mementic add constraint DESC` immediately — no gate (pass optional
+   `--entity` / `-e PATH` only for file- or directory-scoped rules). Deprecate
    superseded rules with `mementic deprecate ID... -r "reason"`. Before
    re-adding content, check `mementic history <id>` — tombstones carry
    reasons and successor chains.

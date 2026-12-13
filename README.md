@@ -58,7 +58,8 @@ mementic init
 
 # 2. Your agent records decisions and constraints as it works:
 #    mementic add decision "Use JWT Auth" --rationale "Token-based auth for APIs"
-#    mementic add constraint "Services must be stateless" --entity src/services.py
+#    mementic add constraint "Services must be stateless"
+#    # optional scope: --entity src/services.py (file or directory)
 
 # 3. Before a coding task, ask what rules apply here (topic or question)
 mementic query "how do we handle auth?"
@@ -149,16 +150,17 @@ The commands agents need:
 | Check what affects a file | `mementic query file path/to/file.py` |
 | Check what affects several files at once | `mementic query files path/a.py path/b.py ...` |
 | Record a decision | `mementic add decision TITLE --rationale "..."` |
-| Record a constraint | `mementic add constraint DESC --entity PATH` |
+| Record a constraint | `mementic add constraint DESC [--entity PATH]` |
 | Deprecate outdated rules | `mementic deprecate ID1 ID2 ... --reason "reason"` |
 | Trace why an entry was deprecated | `mementic history <id>` |
 | List rules bound to changed files | `mementic check [--base REF] [--decisions]` |
 
-`--entity` takes a file path and can be repeated. It is optional for a decision
-and required for a constraint, because a constraint with no file anchor cannot be
-found by `query file`. `--rationale` is required on `add decision`: it is the
-justification text the context pack shows later. The short forms are `-e` and
-`-r`, except on `deprecate`, where `-r` means `--reason`.
+`--entity` takes a file or directory path and can be repeated. It is optional
+for both decisions and constraints (omit it for repo-wide rules; pass a file or
+directory path to scope rules for `mementic check` and `query file`).
+`--rationale` is required on `add decision`: it is the justification text the
+context pack shows later. The short forms are `-e` and `-r`, except on
+`deprecate`, where `-r` means `--reason`.
 
 `mementic query` and `query file` both take `--json` for scripts and `--compact`
 (`-c`) for plain text. `query files` takes `--compact` (`-c`) and
@@ -186,19 +188,17 @@ architectural claims. Messages that trigger none of those (acknowledgements,
 ops commands, meta discussion) need no query.
 
 1. **Query.** Before the first file read, search, or code decision of a task,
-   run `mementic query -c <topic or question>`. Query again
-   when the task shifts to a new module, domain, or file area, after recording
-   an entry, and after context compaction. Echo the `[mementic: ...]` summary
-   line verbatim; it is the auditable trace of what mementic contributed.
-2. **File gate.** Before editing a file, run `mementic query file <path> -c`
-   for that path. Exploration reads of one task area may use at most one
-   `mementic query files <path...> -c` batch; locating files with grep/glob
-   needs no query. `-c` is `--compact`. Pass file paths; `:line` and `:symbol`
-   suffixes are accepted but discarded.
-3. **Validate.** Do not write code that violates an active constraint; cite
-   every entity you apply or reject as `[mementic: <id>]`.
-4. **Record inline.** Run `mementic add decision TITLE -r "..."` or
-   `mementic add constraint DESC -e PATH` immediately, with no gate. Deprecate
+   run `mementic query -c <topic or question>`. Query again when the task shifts
+   to a new module, domain, or file area, after recording an entry, and after
+   context compaction. Echo the `[mementic: ...]` summary line verbatim; it is
+   the auditable trace of what mementic contributed.
+2. **Validate & check.** Do not write code that violates an active constraint;
+   cite every entity you apply or reject as `[mementic: <id>]`. Before
+   reporting a change done, run `mementic check --base origin/main` (or the
+   branch's base ref).
+3. **Record inline.** Run `mementic add decision TITLE -r "..."` or
+   `mementic add constraint DESC` immediately, with no gate (pass optional
+   `--entity` / `-e PATH` for file- or directory-scoped rules). Deprecate
    superseded rules with `mementic deprecate ID... -r "reason"`.
 
 The pack replaces reading ADRs, specs, and instruction files wholesale, but
@@ -266,11 +266,11 @@ If any of that sounds like fun to fix, contributions are welcome. See
 | `mementic --version` | Print the installed package version and exit |
 | `mementic init [--graph-only]` | Create `.mementic/graph.db` when missing (idempotent) and create or update the AGENTS.md enforcement section; `--graph-only` skips the AGENTS.md sync |
 | `mementic query [-c/--compact] [--json] <topic or question>` | Get ranked context for a task (FTS5 BM25 search; `query keywords` and `query search` remain as hidden aliases) |
-| `mementic query file <path> [--prefix] [--json] [-c/--compact]` | Constraints and decisions for a file (exact match by default) |
-| `mementic query files <path...> [--max-tokens N] [-c/--compact]` | Merged constraints and decisions for several files (no `--json` or `--prefix`) |
+| `mementic query file <path> [--prefix] [--json] [-c/--compact]` | Constraints and decisions for a file (exact path and ancestor-directory match by default) |
+| `mementic query files <path...> [--max-tokens N] [-c/--compact]` | Merged constraints and decisions for several files (exact + ancestor-directory match; no `--json` or `--prefix`) |
 | `mementic query stats` | Store statistics |
 | `mementic add decision <title> --rationale TEXT [--entity PATH]` | Record a decision (duplicates resolved automatically) |
-| `mementic add constraint <desc> --entity PATH` | Record a constraint (duplicates resolved automatically) |
+| `mementic add constraint <desc> [--entity PATH]` | Record a constraint (duplicates resolved automatically) |
 | `mementic deprecate <id...> [--reason REASON]` | Deprecate rules |
 | `mementic history [id]` | Deprecation records; with an ID, follow the replacement chain |
 | `mementic status` | Health checklist |
