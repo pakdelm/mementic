@@ -33,10 +33,13 @@ from mementic.context.render import (
 from mementic.context.search import (
     RELATIVE_SCORE_CUTOFF,
     STOP_WORDS,
-    SearchMatch,
+    ConstraintMatch,
+    DecisionMatch,
     SearchResult,
+    StoreSearchResult,
     normalize_query_terms,
     search_entries,
+    search_store,
 )
 
 __all__ = [
@@ -50,10 +53,12 @@ __all__ = [
     "MIN_SHOWN_PER_SECTION",
     "RELATIVE_SCORE_CUTOFF",
     "STOP_WORDS",
+    "ConstraintMatch",
     "ContextPackResult",
     "ContextPackStats",
-    "SearchMatch",
+    "DecisionMatch",
     "SearchResult",
+    "StoreSearchResult",
     "build_context_pack",
     "document_frequencies",
     "drop_dead_path_entries",
@@ -68,6 +73,7 @@ __all__ = [
     "rank_and_truncate",
     "rank_keyword_section",
     "search_entries",
+    "search_store",
     "split_pack_budget",
     "truncate_ranked",
 ]

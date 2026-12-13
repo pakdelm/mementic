@@ -21,7 +21,7 @@ from mementic.context import (
     format_context_pack_json,
     format_evolution,
     format_file_history_json,
-    search_entries,
+    search_store,
     split_pack_budget,
 )
 from mementic.text import sanitize
@@ -133,29 +133,11 @@ def _run_pack_query(
 def _run_human_search(terms: list[str], *, show_snippets: bool) -> None:
     """Run an FTS5 BM25 human-readable query including deprecated entries."""
     with context.resolve_store() as store:
-        decisions_with_liveness = store.get_decisions_with_liveness()
-        constraints_with_liveness = store.get_constraints_with_liveness()
-        all_decisions = [decision for decision, _ in decisions_with_liveness]
-        all_constraints = [constraint for constraint, _ in constraints_with_liveness]
-        deprecated_decision_ids = {
-            decision.id for decision, status in decisions_with_liveness if status is not None
-        }
-        deprecated_constraint_ids = {
-            constraint.id for constraint, status in constraints_with_liveness if status is not None
-        }
-        search_result = search_entries(
-            all_decisions,
-            all_constraints,
-            terms,
-            deprecated_decision_ids=deprecated_decision_ids,
-            deprecated_constraint_ids=deprecated_constraint_ids,
-        )
-        decision_successors = store.get_successor_map(
-            "decision", [match.entry.id for match in search_result.decisions]
-        )
-        constraint_successors = store.get_successor_map(
-            "constraint", [match.entry.id for match in search_result.constraints]
-        )
+        store_result = search_store(store, terms)
+
+    search_result = store_result.search
+    decision_successors = store_result.decision_successors
+    constraint_successors = store_result.constraint_successors
 
     raw_query = " ".join(terms)
     display_terms = (

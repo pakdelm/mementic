@@ -7,9 +7,12 @@ import re
 import sqlite3
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING
 
 from mementic.models import Constraint, Decision
+
+if TYPE_CHECKING:
+    from mementic.store import MementicStore
 
 BM25_WEIGHT_TITLE: float = 3.0
 BM25_WEIGHT_DESCRIPTION: float = 2.0
@@ -93,21 +96,36 @@ _TOKEN_PATTERN: re.Pattern[str] = re.compile(r"[^\W_]+", re.UNICODE)
 _SCORE_TIE_DECIMALS: int = 9
 _SNIPPET_MAX_TOKENS: int = 16
 
-EntryT = TypeVar("EntryT", bound="Constraint | Decision")
-
 
 @dataclass(kw_only=True)
-class SearchMatch(Generic[EntryT]):
-    """A single entry matched by FTS5 BM25 search.
+class DecisionMatch:
+    """A single decision matched by FTS5 BM25 search.
 
     Attributes:
-        entry: Matched decision or constraint.
+        entry: Matched decision.
         score: Positive BM25 relevance score (higher is more relevant).
-        is_deprecated: Whether the entry is currently deprecated.
+        is_deprecated: Whether the decision is currently deprecated.
         snippet: Extracted FTS5 snippet around the matched terms.
     """
 
-    entry: EntryT
+    entry: Decision
+    score: float
+    is_deprecated: bool = False
+    snippet: str = ""
+
+
+@dataclass(kw_only=True)
+class ConstraintMatch:
+    """A single constraint matched by FTS5 BM25 search.
+
+    Attributes:
+        entry: Matched constraint.
+        score: Positive BM25 relevance score (higher is more relevant).
+        is_deprecated: Whether the constraint is currently deprecated.
+        snippet: Extracted FTS5 snippet around the matched terms.
+    """
+
+    entry: Constraint
     score: float
     is_deprecated: bool = False
     snippet: str = ""
@@ -124,10 +142,25 @@ class SearchResult:
         all_stop_words: True when non-whitespace input produced zero searchable terms.
     """
 
-    constraints: list[SearchMatch[Constraint]]
-    decisions: list[SearchMatch[Decision]]
+    constraints: list[ConstraintMatch]
+    decisions: list[DecisionMatch]
     normalized_terms: list[str]
     all_stop_words: bool = False
+
+
+@dataclass(kw_only=True)
+class StoreSearchResult:
+    """Store-backed search result enriched with deprecation successor links.
+
+    Attributes:
+        search: Ranked FTS5 BM25 search result across constraints and decisions.
+        decision_successors: Mapping from matched decision ID to ``(successor_id, label)`` pairs.
+        constraint_successors: Mapping from matched constraint ID to ``(successor_id, label)`` pairs.
+    """
+
+    search: SearchResult
+    decision_successors: dict[str, list[tuple[str, str]]]
+    constraint_successors: dict[str, list[tuple[str, str]]]
 
 
 def normalize_query_terms(raw_terms: Sequence[str]) -> list[str]:
@@ -143,13 +176,12 @@ def normalize_query_terms(raw_terms: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(token for token in tokens if token not in STOP_WORDS))
 
 
-def _sort_matches(matches: list[SearchMatch[EntryT]]) -> list[SearchMatch[EntryT]]:
-    """Sort matches by relevance desc, liveness, recency desc, and entry ID asc."""
+def _sort_matches(matches: list[DecisionMatch] | list[ConstraintMatch]) -> None:
+    """Sort matches in place by relevance desc, liveness, recency desc, and entry ID asc."""
     matches.sort(key=lambda match: match.entry.id)
     matches.sort(key=lambda match: match.entry.created_at, reverse=True)
     matches.sort(key=lambda match: match.is_deprecated)
     matches.sort(key=lambda match: round(match.score, _SCORE_TIE_DECIMALS), reverse=True)
-    return matches
 
 
 def _build_fts_query(normalized_terms: Sequence[str]) -> str:
@@ -267,8 +299,8 @@ def search_entries(
     deprecated_decisions = set(deprecated_decision_ids)
     deprecated_constraints = set(deprecated_constraint_ids)
 
-    matched_decisions: list[SearchMatch[Decision]] = []
-    matched_constraints: list[SearchMatch[Constraint]] = []
+    matched_decisions: list[DecisionMatch] = []
+    matched_constraints: list[ConstraintMatch] = []
 
     for entry_id, entry_type, score, snippet in positive_rows:
         if score < min_score:
@@ -278,7 +310,7 @@ def search_entries(
             decision = decision_by_id.get(entry_id)
             if decision is not None:
                 matched_decisions.append(
-                    SearchMatch(
+                    DecisionMatch(
                         entry=decision,
                         score=score,
                         is_deprecated=entry_id in deprecated_decisions,
@@ -289,7 +321,7 @@ def search_entries(
             constraint = constraint_by_id.get(entry_id)
             if constraint is not None:
                 matched_constraints.append(
-                    SearchMatch(
+                    ConstraintMatch(
                         entry=constraint,
                         score=score,
                         is_deprecated=entry_id in deprecated_constraints,
@@ -297,9 +329,58 @@ def search_entries(
                     )
                 )
 
+    _sort_matches(matched_constraints)
+    _sort_matches(matched_decisions)
     return SearchResult(
-        constraints=_sort_matches(matched_constraints),
-        decisions=_sort_matches(matched_decisions),
+        constraints=matched_constraints,
+        decisions=matched_decisions,
         normalized_terms=normalized_terms,
         all_stop_words=False,
+    )
+
+
+def search_store(
+    store: MementicStore,
+    query_terms: Sequence[str],
+    *,
+    relative_cutoff: float = RELATIVE_SCORE_CUTOFF,
+) -> StoreSearchResult:
+    """Load entries and liveness from ``store``, rank matches, and resolve successors.
+
+    Args:
+        store: Open mementic store to query.
+        query_terms: Raw query strings or keywords.
+        relative_cutoff: Minimum score fraction relative to the top match across sections.
+
+    Returns:
+        A ``StoreSearchResult`` containing ranked matches and successor maps.
+    """
+    decisions_with_liveness = store.get_decisions_with_liveness()
+    constraints_with_liveness = store.get_constraints_with_liveness()
+    all_decisions = [decision for decision, _ in decisions_with_liveness]
+    all_constraints = [constraint for constraint, _ in constraints_with_liveness]
+    deprecated_decision_ids = {
+        decision.id for decision, status in decisions_with_liveness if status is not None
+    }
+    deprecated_constraint_ids = {
+        constraint.id for constraint, status in constraints_with_liveness if status is not None
+    }
+    search_result = search_entries(
+        all_decisions,
+        all_constraints,
+        query_terms,
+        deprecated_decision_ids=deprecated_decision_ids,
+        deprecated_constraint_ids=deprecated_constraint_ids,
+        relative_cutoff=relative_cutoff,
+    )
+    decision_successors = store.get_successor_map(
+        "decision", [match.entry.id for match in search_result.decisions]
+    )
+    constraint_successors = store.get_successor_map(
+        "constraint", [match.entry.id for match in search_result.constraints]
+    )
+    return StoreSearchResult(
+        search=search_result,
+        decision_successors=decision_successors,
+        constraint_successors=constraint_successors,
     )

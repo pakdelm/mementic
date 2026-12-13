@@ -60,8 +60,9 @@ mementic init
 #    mementic add decision "Use JWT Auth" --rationale "Token-based auth for APIs"
 #    mementic add constraint "Services must be stateless" --entity src/services.py
 
-# 3. Before a coding task, ask what rules apply here
-mementic query auth rate limit session
+# 3. Before a coding task, ask what rules apply here (topic or question)
+mementic query "how do we handle auth?"
+#    or: mementic query auth rate limit session
 
 # 4. See what happened
 mementic log

@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
 from mementic.context import (
     RELATIVE_SCORE_CUTOFF,
     STOP_WORDS,
-    SearchMatch,
+    ConstraintMatch,
+    DecisionMatch,
     SearchResult,
+    StoreSearchResult,
     normalize_query_terms,
     search_entries,
+    search_store,
 )
 from mementic.models import Constraint, Decision
+from mementic.store import MementicStore
 
 
 def _decision(
@@ -276,7 +281,41 @@ def test_normalize_query_terms_deduplicates_preserving_order() -> None:
 
 def test_search_dataclasses_are_keyword_only() -> None:
     decision = _decision("d-1", "Title", "Rationale")
+    constraint = _constraint("c-1", "Description")
     with pytest.raises(TypeError):
-        SearchMatch(decision, 1.0)  # type: ignore[misc]
+        DecisionMatch(decision, 1.0)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        ConstraintMatch(constraint, 1.0)  # type: ignore[misc]
     with pytest.raises(TypeError):
         SearchResult([], [], [])  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        StoreSearchResult(SearchResult(constraints=[], decisions=[], normalized_terms=[]), {}, {})  # type: ignore[misc]
+
+
+def test_search_store_returns_ranked_matches_and_successors(tmp_path: Path) -> None:
+    with MementicStore(tmp_path / "graph.db") as store:
+        store.add_decision(
+            entry_id="d-old",
+            title="Use SQLite rollback journal",
+            rationale="Legacy mode.",
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+        store.add_decision(
+            entry_id="d-new",
+            title="Use SQLite WAL mode",
+            rationale="Better concurrency.",
+            created_at="2026-02-01T00:00:00+00:00",
+        )
+        store.deprecate(
+            "decision",
+            "d-old",
+            reason="Switched to WAL",
+            replaced_by="d-new",
+        )
+
+        result = search_store(store, ["sqlite"])
+
+    assert [m.entry.id for m in result.search.decisions] == ["d-new", "d-old"]
+    assert result.search.decisions[1].is_deprecated is True
+    assert result.decision_successors == {"d-old": [("d-new", "Use SQLite WAL mode")]}
+    assert result.constraint_successors == {}
