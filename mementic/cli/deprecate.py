@@ -16,6 +16,7 @@ from mementic.console import (
     text,
 )
 from mementic.entries import DeprecateOutcome, EntryWriter, InvalidSuccessorError
+from mementic.refs import AmbiguousRefError
 
 
 def deprecate(
@@ -37,7 +38,7 @@ def deprecate(
     with context.resolve_store() as store:
         try:
             results = EntryWriter(store).deprecate_many(ids, reason, replaced_by)
-        except InvalidSuccessorError as exc:
+        except (AmbiguousRefError, InvalidSuccessorError) as exc:
             typer.echo(f"Error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
         except (sqlite3.Error, OSError) as exc:

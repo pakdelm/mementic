@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from mementic.models import Decision
+from mementic.refs import resolve_store_ref, resolve_store_refs
 from mementic.schema import successor_timestamp, utc_now
 from mementic.store import MementicStore
 from mementic.text import slugify
@@ -205,6 +206,7 @@ class EntryWriter:
             The add outcome and entry ID.
 
         Raises:
+            AmbiguousRefError: If ``enforced_by`` matches multiple decisions.
             MissingDecisionError: If ``enforced_by`` names no decision.
             ValueError: If the description produces an empty slug or collides
                 with an existing decision ID.
@@ -218,8 +220,12 @@ class EntryWriter:
         if not entry_id:
             raise ValueError("description or --id must contain a letter or digit")
         validated_paths = _validate_paths(paths)
-        if enforced_by and self._store.get_decision(enforced_by) is None:
-            raise MissingDecisionError(enforced_by)
+        resolved_enforced_by = ""
+        if enforced_by:
+            candidate = resolve_store_ref(self._store, enforced_by, kinds=("decision",))
+            if candidate is None:
+                raise MissingDecisionError(enforced_by)
+            resolved_enforced_by = candidate.id
 
         with self._store.transaction():
             outcome, tombstone_at = self._auto_resolve(EntryKind.CONSTRAINT, entry_id, description)
@@ -227,7 +233,7 @@ class EntryWriter:
                 self._store.add_constraint(
                     entry_id=entry_id,
                     description=description,
-                    enforced_by=enforced_by,
+                    enforced_by=resolved_enforced_by,
                     created_at=self._successor_created_at(tombstone_at),
                     paths=validated_paths,
                 )
@@ -258,15 +264,32 @@ class EntryWriter:
             One result per input ID, in input order.
 
         Raises:
+            AmbiguousRefError: If any entry ID or ``replaced_by`` prefix
+                matches multiple entries. Nothing is written in that case.
             InvalidSuccessorError: If ``replaced_by`` does not exist, is
                 itself deprecated, or appears in ``entry_ids``. Nothing is
                 written in that case.
         """
-        if replaced_by is None:
-            return [self._deprecate_one(entry_id, reason, None) for entry_id in entry_ids]
-        self._validate_successor(replaced_by, entry_ids)
+        refs = list(entry_ids) if replaced_by is None else [*entry_ids, replaced_by]
+        resolved = resolve_store_refs(self._store, refs) if refs else []
+        resolved_entry_refs = resolved[: len(entry_ids)]
+        resolved_ids = [
+            candidate.id if candidate is not None else raw
+            for raw, candidate in zip(entry_ids, resolved_entry_refs, strict=True)
+        ]
+        resolved_replaced_by: str | None = None
+        if replaced_by is not None:
+            successor = resolved[-1]
+            resolved_replaced_by = successor.id if successor is not None else replaced_by
+
+        if resolved_replaced_by is None:
+            return [self._deprecate_one(entry_id, reason, None) for entry_id in resolved_ids]
+        self._validate_successor(resolved_replaced_by, resolved_ids)
         with self._store.transaction():
-            return [self._deprecate_one(entry_id, reason, replaced_by) for entry_id in entry_ids]
+            return [
+                self._deprecate_one(entry_id, reason, resolved_replaced_by)
+                for entry_id in resolved_ids
+            ]
 
     def _validate_successor(self, replaced_by: str, entry_ids: Sequence[str]) -> None:
         """Refuse a successor that is unknown, retired, or being deprecated.

@@ -22,6 +22,7 @@ from mementic.console import (
     table,
     text,
 )
+from mementic.refs import AmbiguousRefError, resolve_store_ref
 from mementic.text import format_timestamp
 
 list_app = typer.Typer(help="Browse decisions, constraints, and entities")
@@ -256,19 +257,28 @@ def history(
     """Show deprecation records: one entry's lifecycle chain or recent records."""
     rows: list = []
     records: list = []
+    resolved_id: str | None = None
     with context.resolve_store() as store:
         if entry_id is None:
             rows = store.get_all_deprecations()
         else:
-            entry_type = store.get_entry_type(entry_id)
-            for candidate in ([entry_type] if entry_type else []) + (
+            try:
+                resolved = resolve_store_ref(store, entry_id)
+            except AmbiguousRefError as exc:
+                typer.echo(f"Error: {exc}", err=True)
+                raise typer.Exit(code=1) from exc
+            resolved_id = resolved.id if resolved is not None else entry_id
+            entry_type = (
+                resolved.kind if resolved is not None else store.get_entry_type(resolved_id)
+            )
+            for candidate_kind in ([entry_type] if entry_type else []) + (
                 ["decision", "constraint"] if not entry_type else []
             ):
-                records = store.get_replacement_chain(candidate, entry_id)
+                records = store.get_replacement_chain(candidate_kind, resolved_id)
                 if records:
                     break
 
-    if entry_id is None:
+    if resolved_id is None:
         if not rows:
             console.print(text("No deprecation history recorded yet."))
             return
@@ -290,10 +300,10 @@ def history(
         return
 
     if not records:
-        console.print(text(f"No deprecation history for '{escape(entry_id)}'."))
+        console.print(text(f"No deprecation history for '{escape(resolved_id)}'."))
         return
 
-    chain = escape(_replacement_trail(entry_id, records))
+    chain = escape(_replacement_trail(resolved_id, records))
 
     dep_table = table()
     dep_table.add_column("At (UTC)", style=COLOR_DIM, no_wrap=True, width=16)
@@ -316,6 +326,6 @@ def history(
             text(f"[{COLOR_ID} bold]{chain}[/]"),
             rule(),
             dep_table,
-            title=f"History: {escape(entry_id)}",
+            title=f"History: {escape(resolved_id)}",
         )
     )

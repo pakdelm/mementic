@@ -10,6 +10,7 @@ from mementic.cli import context
 from mementic.cli.views import add_summary
 from mementic.console import console, text
 from mementic.entries import EntryWriter, MissingDecisionError
+from mementic.refs import AmbiguousRefError
 
 add_app = typer.Typer(help="Add decisions and constraints to the graph")
 
@@ -72,6 +73,9 @@ def constraint(
             )
         except MissingDecisionError as exc:
             typer.echo(f"Error: {exc}.", err=True)
+            raise typer.Exit(code=1) from exc
+        except AmbiguousRefError as exc:
+            typer.echo(f"Error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
         except (ValueError, sqlite3.Error, OSError) as exc:
             typer.echo(f"Error: {exc}", err=True)
