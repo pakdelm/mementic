@@ -809,12 +809,14 @@ class MementicStore:
         prefix: bool = False,
         path_exists: Callable[[str], bool] | None = None,
     ) -> list[Constraint]:
-        """Return live constraints bound to ``path``.
+        """Return live constraints bound to ``path`` or an ancestor directory.
 
         Args:
-            path: File path to match against entry_paths.
+            path: File path to match against entry_paths. When ``prefix`` is
+                False, matches stored paths equal to ``path`` or any relative
+                ancestor directory of ``path`` (with or without trailing ``/``).
             prefix: When True, match entries whose stored path starts with
-                ``path`` instead of requiring an exact match.
+                ``path`` instead of using ancestor-directory equality.
             path_exists: Optional filesystem-liveness predicate. When
                 given, matched paths that fail it are dropped, and entries
                 whose every matched path is dead are excluded entirely.
@@ -883,8 +885,11 @@ class MementicStore:
         """Return live decisions affecting ``path`` with overlap scores.
 
         Args:
-            path: File path to match against entry_paths.
-            prefix: When True, use prefix matching instead of exact match.
+            path: File path to match against entry_paths. When ``prefix`` is
+                False, matches stored paths equal to ``path`` or any relative
+                ancestor directory of ``path`` (with or without trailing ``/``).
+            prefix: When True, use prefix matching instead of
+                ancestor-directory equality.
             path_exists: Optional filesystem-liveness predicate. When
                 given, dead paths are excluded before scoring and entries
                 with no surviving paths are dropped.
@@ -940,10 +945,12 @@ class MementicStore:
         """Map matching entry IDs to the set of their paths that matched.
 
         This is the single definition of path-overlap semantics for the
-        whole codebase: callers filtering on filesystem liveness pass a
-        ``path_exists`` predicate here rather than re-filtering results.
-        ``get_constraints_for_paths`` is the batch variant that additionally
-        treats stored ancestor directories as matches.
+        whole codebase: when ``prefix`` is False, it matches stored paths in
+        ``_binding_candidates(path)`` (exact path plus relative ancestor
+        directories with or without trailing ``/``), sharing the anchored
+        directory-equality semantics of ``get_constraints_for_paths``. Callers
+        filtering on filesystem liveness pass a ``path_exists`` predicate here
+        rather than re-filtering results.
 
         Args:
             entry_type: ``"decision"`` or ``"constraint"``.
@@ -971,16 +978,14 @@ class MementicStore:
                 "WHERE entry_type = ? AND path LIKE ? ESCAPE '\\'",
                 (entry_type, pattern),
             )
+            hits = [(r["entry_id"], r["path"]) for r in rows]
         else:
-            rows = conn.execute(
-                "SELECT entry_id, path FROM entry_paths WHERE entry_type = ? AND path = ?",
-                (entry_type, path),
-            )
+            hits = self._find_entry_paths(entry_type, _binding_candidates(path))
         matches: dict[str, set[str]] = {}
-        for r in rows:
-            if path_exists is not None and not path_exists(r["path"]):
+        for entry_id, stored_path in hits:
+            if path_exists is not None and not path_exists(stored_path):
                 continue
-            matches.setdefault(r["entry_id"], set()).add(r["path"])
+            matches.setdefault(entry_id, set()).add(stored_path)
         return matches
 
     def _find_entry_paths(

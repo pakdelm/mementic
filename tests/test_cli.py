@@ -753,6 +753,95 @@ class TestQueryKeywordsJson:
         assert "0 of 0" in data["summary"] or data["summary"].startswith("0")
 
 
+class TestQueryFile:
+    """Tests for ``mementic query file`` text and compact output."""
+
+    def test_query_file_matches_ancestor_directories_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """query file matches ancestor directory bindings once without sibling leak."""
+        monkeypatch.chdir(tmp_path)
+        login = tmp_path / "src" / "auth" / "login.py"
+        login.parent.mkdir(parents=True)
+        login.write_text("x = 1\n", encoding="utf-8")
+        sibling = tmp_path / "src" / "authx.py"
+        sibling.write_text("x = 1\n", encoding="utf-8")
+
+        store = _make_store()
+        _seed_constraint(
+            store,
+            "c-src",
+            description="Src boundary",
+            paths=["src"],
+        )
+        _seed_constraint(
+            store,
+            "c-auth-slash",
+            description="Auth slash boundary",
+            paths=["src/auth/"],
+        )
+        _seed_constraint(
+            store,
+            "c-multi",
+            description="Multi ancestor constraint",
+            paths=["src", "src/auth"],
+        )
+        _seed_constraint(
+            store,
+            "c-sibling",
+            description="Sibling authx constraint",
+            paths=["src/authx.py"],
+        )
+        _seed_decision(
+            store,
+            "d-auth-slash",
+            title="Auth Slash Decision",
+            rationale="Auth rules",
+            paths=["src/auth/"],
+        )
+        _seed_decision(
+            store,
+            "d-multi",
+            title="Multi Ancestor Decision",
+            rationale="Shared across src and auth",
+            paths=["src", "src/auth"],
+        )
+        _seed_decision(
+            store,
+            "d-sibling",
+            title="Sibling Authx Decision",
+            rationale="Only for authx",
+            paths=["src/authx.py"],
+        )
+        paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
+
+        with (
+            patch("mementic.cli.context.resolve_paths", return_value=paths),
+            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
+        ):
+            login_result = runner.invoke(app, ["query", "file", "src/auth/login.py", "-c"])
+            sibling_result = runner.invoke(app, ["query", "file", "src/authx.py", "-c"])
+
+        assert login_result.exit_code == 0, f"stderr: {login_result.stderr}"
+        login_out = _strip_ansi(login_result.stdout)
+        assert "[mementic: 3 constraints, 2 decisions | src/auth/login.py]" in login_out
+        assert login_out.count("#c-src") == 1
+        assert login_out.count("#c-auth-slash") == 1
+        assert login_out.count("#c-multi") == 1
+        assert "#c-sibling" not in login_out
+        assert login_out.count("(#d-auth-slash)") == 1
+        assert login_out.count("(#d-multi)") == 1
+        assert "(#d-sibling)" not in login_out
+
+        assert sibling_result.exit_code == 0, f"stderr: {sibling_result.stderr}"
+        sibling_out = _strip_ansi(sibling_result.stdout)
+        assert "[mementic: 3 constraints, 2 decisions | src/authx.py]" in sibling_out
+        assert "#c-auth-slash" not in sibling_out
+        assert "(#d-auth-slash)" not in sibling_out
+        assert "#c-sibling" in sibling_out
+        assert "(#d-sibling)" in sibling_out
+
+
 class TestQueryFileJson:
     """Tests for `mementic query file --json` output."""
 
