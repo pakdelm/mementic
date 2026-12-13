@@ -6,7 +6,7 @@ import re
 import sys
 from datetime import datetime, timezone
 
-_MAX_ENTITY_LIST_CHARS: int = 80
+MAX_ENTITY_LIST_CHARS: int = 80
 
 UNICODE_FALLBACKS: dict[str, str] = {
     "\u2014": "--",  # em dash
@@ -98,7 +98,7 @@ def estimate_tokens(text: str) -> int:
 
 def truncate_entity_list(
     entities: list[str],
-    max_chars: int = _MAX_ENTITY_LIST_CHARS,
+    max_chars: int = MAX_ENTITY_LIST_CHARS,
 ) -> str:
     """Join entity paths, truncating at a delimiter boundary.
 

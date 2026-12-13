@@ -93,7 +93,7 @@ def _run_pack_query(
     json_output: bool,
     compact: bool,
 ) -> None:
-    """Run a live-only, dead-path-filtered context-pack query."""
+    """Run a live-only context-pack query with missing-path annotations."""
     paths = context.resolve_paths()
     with context.resolve_store(paths) as store:
         constraints = store.get_live_constraints()
@@ -107,7 +107,6 @@ def _run_pack_query(
             max_constraint_tokens=max_constraint_tokens,
             max_decision_tokens=max_decision_tokens,
             keywords=terms,
-            path_exists=paths.entity_exists,
         )
         typer.echo(json.dumps(result_json, indent=2, default=str))
         return
