@@ -270,18 +270,7 @@ class EntryWriter:
                 itself deprecated, or appears in ``entry_ids``. Nothing is
                 written in that case.
         """
-        refs = list(entry_ids) if replaced_by is None else [*entry_ids, replaced_by]
-        resolved = resolve_store_refs(self._store, refs) if refs else []
-        resolved_entry_refs = resolved[: len(entry_ids)]
-        resolved_ids = [
-            candidate.id if candidate is not None else raw
-            for raw, candidate in zip(entry_ids, resolved_entry_refs, strict=True)
-        ]
-        resolved_replaced_by: str | None = None
-        if replaced_by is not None:
-            successor = resolved[-1]
-            resolved_replaced_by = successor.id if successor is not None else replaced_by
-
+        resolved_ids, resolved_replaced_by = self._resolve_deprecate_refs(entry_ids, replaced_by)
         if resolved_replaced_by is None:
             return [self._deprecate_one(entry_id, reason, None) for entry_id in resolved_ids]
         self._validate_successor(resolved_replaced_by, resolved_ids)
@@ -290,6 +279,39 @@ class EntryWriter:
                 self._deprecate_one(entry_id, reason, resolved_replaced_by)
                 for entry_id in resolved_ids
             ]
+
+    def _resolve_deprecate_refs(
+        self,
+        entry_ids: Sequence[str],
+        replaced_by: str | None,
+    ) -> tuple[list[str], str | None]:
+        """Resolve entry IDs and an optional successor in one store batch query.
+
+        Unmatched references are returned unchanged so downstream handling can
+        report missing entries or successors with the caller's original text.
+
+        Args:
+            entry_ids: Entry IDs or prefixes to deprecate.
+            replaced_by: Optional successor ID or prefix.
+
+        Returns:
+            A ``(resolved_ids, resolved_replaced_by)`` pair.
+
+        Raises:
+            AmbiguousRefError: If any reference matches multiple entries.
+        """
+        refs = list(entry_ids) if replaced_by is None else [*entry_ids, replaced_by]
+        if not refs:
+            return [], None
+        resolved = resolve_store_refs(self._store, refs)
+        resolved_ids = [
+            candidate.id if candidate is not None else raw
+            for raw, candidate in zip(entry_ids, resolved[: len(entry_ids)], strict=True)
+        ]
+        if replaced_by is None:
+            return resolved_ids, None
+        successor = resolved[-1]
+        return resolved_ids, (successor.id if successor is not None else replaced_by)
 
     def _validate_successor(self, replaced_by: str, entry_ids: Sequence[str]) -> None:
         """Refuse a successor that is unknown, retired, or being deprecated.

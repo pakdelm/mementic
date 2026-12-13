@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -13,6 +14,12 @@ if TYPE_CHECKING:
 
 MIN_PREFIX_LENGTH: int = 3
 DEFAULT_REF_KINDS: tuple[str, ...] = ("decision", "constraint")
+_CONTROL_WS_RE: re.Pattern[str] = re.compile(r"[\t\r\n]+")
+
+
+def _flatten_label(text: str) -> str:
+    """Sanitize text and collapse control whitespace to single spaces."""
+    return _CONTROL_WS_RE.sub(" ", sanitize(text)).strip()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -31,11 +38,11 @@ class AmbiguousRefError(ValueError):
         ordered = tuple(sorted(candidates, key=lambda c: (c.id, c.kind)))
         self.ref: str = ref
         self.candidates: tuple[RefCandidate, ...] = ordered
-        lines = [f"ambiguous ID prefix '{sanitize(ref)}' matches {len(ordered)} entries:"]
+        lines = [f"ambiguous ID prefix '{_flatten_label(ref)}' matches {len(ordered)} entries:"]
         for candidate in ordered:
             lines.append(
-                f"  {sanitize(candidate.kind)}  {sanitize(candidate.id)}  "
-                f"{sanitize(candidate.title)}"
+                f"  {_flatten_label(candidate.kind)}  {_flatten_label(candidate.id)}  "
+                f"{_flatten_label(candidate.title)}"
             )
         super().__init__("\n".join(lines))
 
@@ -49,8 +56,9 @@ def resolve_slug_ref(
     """Resolve an exact slug or unique case-insensitive slug prefix.
 
     Precedence:
-    1. Exact ``c.id == ref`` match wins immediately (even for short IDs or
-       slugs that are prefixes of other slugs).
+    1. Exact ``c.id == ref`` match wins immediately if unique (even for short
+       IDs or slugs that are prefixes of other slugs; raises
+       :class:`AmbiguousRefError` if multiple entries collide).
     2. Case-insensitive exact ``c.id.lower() == ref.lower()`` match wins if
        unique (raises :class:`AmbiguousRefError` if multiple entries collide).
     3. References shorter than ``min_prefix_length`` return ``None``.
@@ -69,9 +77,11 @@ def resolve_slug_ref(
     Raises:
         AmbiguousRefError: If multiple candidates match ``ref``.
     """
-    for candidate in candidates:
-        if candidate.id == ref:
-            return candidate
+    exact = [candidate for candidate in candidates if candidate.id == ref]
+    if len(exact) == 1:
+        return exact[0]
+    if len(exact) > 1:
+        raise AmbiguousRefError(ref, exact)
 
     lowered = ref.lower()
     ci_exact = [candidate for candidate in candidates if candidate.id.lower() == lowered]

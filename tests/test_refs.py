@@ -125,6 +125,44 @@ def test_resolve_slug_ref_ambiguous_lists_all_candidates() -> None:
     )
 
 
+def test_resolve_slug_ref_exact_id_collision_raises_ambiguous() -> None:
+    """Multiple candidates with the exact same ID raise AmbiguousRefError."""
+    candidates = [
+        RefCandidate(kind="decision", id="shared-slug", title="Shared Decision"),
+        RefCandidate(kind="constraint", id="shared-slug", title="Shared Constraint"),
+    ]
+    with pytest.raises(AmbiguousRefError) as exc_info:
+        resolve_slug_ref("shared-slug", candidates)
+
+    assert [(c.kind, c.id) for c in exc_info.value.candidates] == [
+        ("constraint", "shared-slug"),
+        ("decision", "shared-slug"),
+    ]
+
+
+def test_ambiguous_ref_error_flattens_multiline_and_tabbed_titles() -> None:
+    """AmbiguousRefError renders multi-line and tabbed candidate titles on one line each."""
+    candidates = [
+        RefCandidate(
+            kind="constraint",
+            id="rule-alpha",
+            title="Line one\nLine two\r\n\tLine three\n",
+        ),
+        RefCandidate(
+            kind="decision",
+            id="rule-beta",
+            title="First\t\tSecond",
+        ),
+    ]
+    err = AmbiguousRefError("rule-\n", candidates)
+
+    assert str(err) == (
+        "ambiguous ID prefix 'rule-' matches 2 entries:\n"
+        "  constraint  rule-alpha  Line one Line two Line three\n"
+        "  decision  rule-beta  First Second"
+    )
+
+
 def test_resolve_slug_ref_case_insensitive_exact_collision_raises_ambiguous() -> None:
     """Multiple case-insensitive exact matches raise AmbiguousRefError."""
     candidates = [

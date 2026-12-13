@@ -1910,7 +1910,7 @@ class TestUnifiedQuery:
         assert long_out.count("[mementic:") == 1
         assert "- Use JWT Auth: Token-based authentication for APIs (#use-jwt" in long_out
 
-    def test_default_human_mode_shows_snippets_and_deprecated_successors(
+    def test_default_human_mode_shows_rationale_and_deprecated_successors(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Default human mode includes deprecated entries, Rationale, and Superseded By."""

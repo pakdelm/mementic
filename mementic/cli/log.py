@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+from typing import Any, Protocol
 
 import typer
 
@@ -15,7 +15,6 @@ from mementic.cli.paging import (
     format_page_footer,
     format_tsv_row,
 )
-from mementic.schema import DEFAULT_AUDIT_LIMIT
 from mementic.text import format_timestamp
 
 _LOG_COMMAND: str = "mementic log"
@@ -27,6 +26,15 @@ _COL_SUMMARY: str = "Summary"
 
 _WIDTH_TIMESTAMP: int = 16
 _WIDTH_ACTION: int = 10
+
+
+class _AuditRow(Protocol):
+    """Minimal row interface consumed by audit log renderers."""
+
+    def __getitem__(self, key: str) -> Any: ...
+
+
+AuditPage = Page[_AuditRow]
 
 
 def _parse_details(raw: object) -> object:
@@ -52,7 +60,7 @@ def _summary_from_details(details: object) -> str:
     return "-"
 
 
-def _render_compact(page: Page[sqlite3.Row]) -> None:
+def _render_compact(page: AuditPage) -> None:
     """Emit tab-separated audit rows without Rich imports or markup escaping."""
     for row in page.items:
         summary = _summary_from_details(_parse_details(row["details"]))
@@ -68,7 +76,7 @@ def _render_compact(page: Page[sqlite3.Row]) -> None:
         )
 
 
-def _render_rich(page: Page[sqlite3.Row]) -> None:
+def _render_rich(page: AuditPage) -> None:
     """Render audit rows as a Rich table inside a panel with an optional page footer."""
     from mementic.cli.views import ellipsize
     from mementic.console import (
@@ -132,7 +140,7 @@ def _render_rich(page: Page[sqlite3.Row]) -> None:
 
 def log(
     n: int = typer.Option(
-        DEFAULT_AUDIT_LIMIT,
+        context.DEFAULT_PAGE_SIZE,
         "--n",
         "-n",
         min=0,
@@ -155,7 +163,7 @@ def log(
     with context.resolve_store() as store:
         rows = store.get_audit_entries(limit=n, offset=offset)
         total = store.count_audit_entries()
-    page = build_page(rows, total=total, n=n, offset=offset)
+    page: AuditPage = build_page(rows, total=total, n=n, offset=offset)
     if compact:
         _render_compact(page)
         return

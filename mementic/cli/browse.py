@@ -18,9 +18,18 @@ from mementic.refs import AmbiguousRefError, resolve_store_ref
 from mementic.text import format_timestamp
 
 if TYPE_CHECKING:
-    import sqlite3
+    from collections.abc import Sequence
+    from typing import Protocol, TypeAlias
 
     from mementic.models import Constraint, Decision
+
+    class _HistoryRow(Protocol):
+        def __getitem__(self, key: str) -> Any: ...
+
+    DecisionPage: TypeAlias = Page[tuple[Decision, str | None]]
+    ConstraintPage: TypeAlias = Page[tuple[Constraint, str | None]]
+    EntityPage: TypeAlias = Page[tuple[str, bool]]
+    HistoryPage: TypeAlias = Page[_HistoryRow]
 
 list_app = typer.Typer(help="Browse decisions, constraints, and entities")
 
@@ -102,7 +111,7 @@ def _print_panel_with_footer(
         console.print(text(f"[{COLOR_DIM}]{escape(footer)}[/]"))
 
 
-def _replacement_trail(entry_id: str, records: list[sqlite3.Row]) -> str:
+def _replacement_trail(entry_id: str, records: Sequence[_HistoryRow]) -> str:
     """Return the ordered ``entry -> successor -> ...`` ID trail.
 
     ``records`` arrive chronologically from the store, so successors of one
@@ -147,7 +156,7 @@ def _replacement_trail(entry_id: str, records: list[sqlite3.Row]) -> str:
 
 
 def _render_decisions_compact(
-    page: Page[tuple[Decision, str | None]],
+    page: DecisionPage,
     *,
     show_superseded: bool,
 ) -> None:
@@ -162,7 +171,7 @@ def _render_decisions_compact(
 
 
 def _render_decisions_rich(
-    page: Page[tuple[Decision, str | None]],
+    page: DecisionPage,
     *,
     show_superseded: bool,
     command: str,
@@ -206,7 +215,8 @@ def _render_decisions_rich(
             escape(decision.title),
         ]
         if show_superseded:
-            row.append(escape(_superseded_label(superseded_by)))
+            superseded_cell = _superseded_label(superseded_by)
+            row.append(escape(superseded_cell))
         decision_table.add_row(*row)
     _print_panel_with_footer(
         decision_table,
@@ -262,7 +272,7 @@ def decisions(
 
 
 def _render_constraints_compact(
-    page: Page[tuple[Constraint, str | None]],
+    page: ConstraintPage,
     *,
     show_superseded: bool,
 ) -> None:
@@ -281,7 +291,7 @@ def _render_constraints_compact(
 
 
 def _render_constraints_rich(
-    page: Page[tuple[Constraint, str | None]],
+    page: ConstraintPage,
     *,
     show_superseded: bool,
     command: str,
@@ -324,7 +334,8 @@ def _render_constraints_rich(
             row.append(f"via {escape(constraint.enforced_by)}" if constraint.enforced_by else "")
         row.append(escape(constraint.description))
         if show_superseded:
-            row.append(escape(_superseded_label(superseded_by)))
+            superseded_cell = _superseded_label(superseded_by)
+            row.append(escape(superseded_cell))
         constraint_table.add_row(*row)
     _print_panel_with_footer(
         constraint_table,
@@ -381,14 +392,14 @@ def constraints(
     _render_constraints_rich(page, show_superseded=show_superseded, command=command)
 
 
-def _render_entities_compact(page: Page[tuple[str, bool]]) -> None:
+def _render_entities_compact(page: EntityPage) -> None:
     """Emit tab-separated entity rows without Rich imports or markup escaping."""
     for path, exists in page.items:
         status_label = _STATUS_OK_COMPACT if exists else _STATUS_STALE_COMPACT
         typer.echo(format_tsv_row((status_label, path)))
 
 
-def _render_entities_rich(page: Page[tuple[str, bool]], *, command: str) -> None:
+def _render_entities_rich(page: EntityPage, *, command: str) -> None:
     """Render entity paths as a Rich table inside a panel with an optional page footer."""
     if _render_empty_or_offset(page, "No entities found."):
         return
@@ -463,7 +474,7 @@ def entities(
     _render_entities_rich(page, command=command)
 
 
-def _render_history_compact(page: Page[sqlite3.Row]) -> None:
+def _render_history_compact(page: HistoryPage) -> None:
     """Emit tab-separated deprecation history rows without Rich imports or markup escaping."""
     for record in page.items:
         typer.echo(
@@ -478,7 +489,7 @@ def _render_history_compact(page: Page[sqlite3.Row]) -> None:
         )
 
 
-def _render_history_all_rich(page: Page[sqlite3.Row]) -> None:
+def _render_history_all_rich(page: HistoryPage) -> None:
     """Render recent deprecation records as a Rich table with an optional page footer."""
     if _render_empty_or_offset(page, "No deprecation history recorded yet."):
         return
@@ -505,7 +516,7 @@ def _render_history_all_rich(page: Page[sqlite3.Row]) -> None:
 
 
 def _render_history_chain_rich(
-    page: Page[sqlite3.Row],
+    page: HistoryPage,
     *,
     resolved_id: str,
     trail: str,
@@ -573,8 +584,8 @@ def history(
     ),
 ) -> None:
     """Show deprecation records: one entry's lifecycle chain or recent records."""
-    rows: list[sqlite3.Row] = []
-    records: list[sqlite3.Row] = []
+    rows: Sequence[_HistoryRow] = ()
+    records: Sequence[_HistoryRow] = ()
     resolved_id: str | None = None
     with context.resolve_store() as store:
         if entry_id is None:
