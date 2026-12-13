@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Spec 51: legacy keyword-ranking exports in `mementic/context/ranking.py` (`MIN_SHOWN_PER_SECTION` — now `0` — `document_frequencies`, `idf_weights`, and `rank_keyword_section`) remain exported for `0.5.x` backward compatibility and are deprecated.
 
+### Removed
+
+- Spec 62: `--json` output flag from `mementic query`, `mementic query keywords`, and `mementic query file`, along with `format_context_pack_json` and `format_file_history_json` from `mementic.context`, standardizing agent and script output on `-c`/`--compact`.
+
 ## [0.5.7] - 2026-12-13
 
 - Merge pull request #26 from pakdelm/spec/55-cli-browsing-short-ids-and-search
