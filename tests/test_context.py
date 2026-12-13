@@ -2003,3 +2003,36 @@ class TestMissingPathAnnotation:
         )
         assert "bound: never/checked/without/anchor.py)" in result.text
         assert "(missing)" not in result.text
+
+    def test_json_pack_does_not_probe_path_exists(self, tmp_path: Path) -> None:
+        probed: list[str] = []
+
+        def probe(path: str) -> bool:
+            probed.append(path)
+            return False
+
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "present.py").write_text("# present\n", encoding="utf-8")
+        c_obj = make_constraint(
+            id="c-json",
+            description="argon2 rule with paths",
+            paths=["src/present.py", "src/missing.py"],
+        )
+        d_obj = make_decision(
+            id="d-json",
+            title="Use argon2",
+            rationale="Password hashing choice",
+            paths=["src/old.py"],
+        )
+
+        data = format_context_pack_json(
+            [d_obj],
+            [c_obj],
+            keywords=["argon2"],
+            path_exists=probe,
+            base_dir=tmp_path,
+        )
+
+        assert probed == []
+        assert data["constraints"][0]["entities"] == ["src/present.py", "src/missing.py"]
+        assert data["decisions"][0]["entities"] == ["src/old.py"]

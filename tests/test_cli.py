@@ -715,8 +715,6 @@ class TestQueryKeywordsJson:
         """query keywords --json returns matched items when keywords overlap."""
         store = _make_store()
         _seed_decision(store, "use-jwt", rationale="Token-based authentication for APIs")
-        # No bound paths: a nonexistent path plus an old timestamp would make
-        # this entry a ghost and drop it from packs.
         _seed_constraint(
             store,
             "c-stateless",
