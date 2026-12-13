@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Spec 51: legacy keyword-ranking exports in `mementic/context/ranking.py` (`MIN_SHOWN_PER_SECTION` — now `0` — `document_frequencies`, `idf_weights`, and `rank_keyword_section`) remain exported for `0.5.x` backward compatibility and are deprecated.
 
+## [0.5.7] - 2026-12-13
+
+- Merge pull request #26 from pakdelm/spec/55-cli-browsing-short-ids-and-search
+- Merge branch 'main' into spec/55-cli-browsing-short-ids-and-search
+- Merge pull request #25 from pakdelm/spec/58-remove-dead-path-filtering-from-query
+
 ## [0.5.6] - 2026-12-13
 
 - Merge pull request #23 from pakdelm/spec/50-scoped-directory-glob-global-bindings
