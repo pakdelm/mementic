@@ -1,12 +1,11 @@
 """Query commands and their context-pack rendering.
 
-Every text query emits one plain ``[mementic: ...]`` summary line for the
-agent-enforcement contract. JSON mode skips that line.
+Every query emits one plain ``[mementic: ...]`` summary line for the
+agent-enforcement contract.
 """
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING, Any
 
 import typer
@@ -21,9 +20,7 @@ from mementic.context import (
     DEFAULT_EVOLUTION_MAX_TOKENS,
     build_context_pack,
     format_constraint_line,
-    format_context_pack_json,
     format_evolution,
-    format_file_history_json,
     search_store,
     split_pack_budget,
 )
@@ -90,7 +87,6 @@ def _run_pack_query(
     terms: list[str],
     *,
     max_tokens: int | None,
-    json_output: bool,
     compact: bool,
 ) -> None:
     """Run a live-only context-pack query with missing-path annotations."""
@@ -99,17 +95,6 @@ def _run_pack_query(
         constraints = store.get_live_constraints()
         decisions = store.get_live_decisions()
     max_constraint_tokens, max_decision_tokens = split_pack_budget(max_tokens)
-
-    if json_output:
-        result_json = format_context_pack_json(
-            decisions,
-            constraints,
-            max_constraint_tokens=max_constraint_tokens,
-            max_decision_tokens=max_decision_tokens,
-            keywords=terms,
-        )
-        typer.echo(json.dumps(result_json, indent=2, default=str))
-        return
 
     result = build_context_pack(
         decisions,
@@ -249,25 +234,23 @@ def _run_query(
     terms: list[str],
     *,
     max_tokens: int | None = None,
-    json_output: bool = False,
     compact: bool = False,
     include_deprecated: bool = True,
     show_rationale: bool = True,
 ) -> None:
-    """Dispatch a query across JSON, compact pack, and human search modes."""
+    """Dispatch a query across compact pack and human search modes."""
     _validate_max_tokens(max_tokens)
-    if json_output or compact or not include_deprecated:
+    if compact or not include_deprecated:
         _run_pack_query(
             terms,
             max_tokens=max_tokens,
-            json_output=json_output,
             compact=compact,
         )
         return
     if max_tokens is not None:
         typer.echo(
             "Error: --max-tokens only applies to context-pack output "
-            "(-c/--compact, --json, or `query keywords`).",
+            "(-c/--compact or `query keywords`).",
             err=True,
         )
         raise typer.Exit(code=2)
@@ -284,7 +267,6 @@ def _query(
         "--max-tokens",
         help="Total token budget for the pack; overrides both section budgets proportionally",
     ),
-    json_output: bool = typer.Option(False, "--json", help="Output as JSON"),
     compact: bool = typer.Option(
         False,
         "--compact",
@@ -295,15 +277,13 @@ def _query(
     """Search constraints and decisions by natural-language question or keywords."""
     if not terms:
         typer.echo(
-            "Error: Missing search terms. "
-            "Usage: mementic query [-c/--compact] [--json] <topic or question>",
+            "Error: Missing search terms. Usage: mementic query [-c/--compact] <topic or question>",
             err=True,
         )
         raise typer.Exit(code=2)
     _run_query(
         terms,
         max_tokens=max_tokens,
-        json_output=json_output,
         compact=compact,
         include_deprecated=True,
         show_rationale=True,
@@ -320,7 +300,6 @@ def keywords(
         "--max-tokens",
         help="Total token budget for the pack; overrides both section budgets proportionally",
     ),
-    json_output: bool = typer.Option(False, "--json", help="Output as JSON"),
     compact: bool = typer.Option(
         False,
         "--compact",
@@ -332,7 +311,6 @@ def keywords(
     _run_query(
         keywords,
         max_tokens=max_tokens,
-        json_output=json_output,
         compact=compact,
         include_deprecated=False,
         show_rationale=False,
@@ -348,7 +326,6 @@ def file(
         "--max-tokens",
         help="Maximum token budget for the decision trace",
     ),
-    json_output: bool = typer.Option(False, "--json", help="Output as JSON"),
     compact: bool = typer.Option(
         False,
         "--compact",
@@ -384,11 +361,6 @@ def file(
         decisions = store.get_decisions_for_path(
             canonical_path, prefix=prefix, path_exists=paths.entity_exists
         )
-
-    if json_output:
-        result = format_file_history_json(canonical_path, decisions, constraints)
-        typer.echo(json.dumps(result, indent=2, default=str))
-        return
 
     evolution_text = format_evolution(canonical_path, decisions, max_tokens=max_tokens)
     if constraints:

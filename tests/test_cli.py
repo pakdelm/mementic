@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 import sys
@@ -662,96 +661,6 @@ class TestQueryCompactOutput:
         assert _strip_ansi(result.stdout).count("[mementic:") == 1
 
 
-class TestQueryKeywordsJson:
-    """Tests for `mementic query keywords --json` output."""
-
-    def test_query_keywords_json_output(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """query keywords --json returns JSON with matched constraints and decisions."""
-        target = tmp_path / "src" / "auth.py"
-        target.parent.mkdir(parents=True)
-        target.write_text("x = 1", encoding="utf-8")
-        store = _make_store()
-        _seed_decision(
-            store,
-            "use-jwt",
-            rationale="Token-based authentication for API endpoints",
-            paths=["src/auth.py"],
-        )
-        _seed_constraint(
-            store,
-            "c-stateless",
-            description="Services must be stateless",
-            enforced_by="use-jwt",
-            paths=["src/auth.py"],
-        )
-        paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
-
-        with (
-            patch("mementic.cli.context.resolve_paths", return_value=paths),
-            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
-        ):
-            result = runner.invoke(app, ["query", "keywords", "auth", "stateless", "--json"])
-
-        assert result.exit_code == 0, f"stderr: {result.stderr}"
-        data = json.loads(result.stdout)
-
-        assert [item["id"] for item in data["decisions"]] == ["use-jwt"]
-        assert [item["id"] for item in data["constraints"]] == ["c-stateless"]
-
-        for c_data in data["constraints"]:
-            assert "description" in c_data
-            assert "entities" in c_data
-
-        for d_data in data["decisions"]:
-            assert "title" in d_data
-            assert "rationale" in d_data
-            assert "entities" in d_data
-
-    def test_query_keywords_json_shape_with_matches(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """query keywords --json returns matched items when keywords overlap."""
-        store = _make_store()
-        _seed_decision(store, "use-jwt", rationale="Token-based authentication for APIs")
-        _seed_constraint(
-            store,
-            "c-stateless",
-            description="All services must be stateless",
-            enforced_by="use-jwt",
-        )
-
-        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
-            result = runner.invoke(app, ["query", "keywords", "auth", "--json"])
-
-        assert result.exit_code == 0
-        data = json.loads(result.stdout)
-
-        assert isinstance(data["summary"], str)
-        assert isinstance(data["constraints"], list)
-        assert isinstance(data["decisions"], list)
-        # "auth" keyword should match the decision with "Token-based authentication"
-        assert len(data["decisions"]) >= 1
-        assert data["decisions"][0]["id"] == "use-jwt"
-
-    def test_query_keywords_json_excludes_deprecated(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Tombstoned entries are excluded from JSON packs (derived liveness)."""
-        store = _make_store()
-        _seed_decision(store, "dead-kw", rationale="Zebra authentication scheme")
-        store.deprecate("decision", "dead-kw")
-
-        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
-            result = runner.invoke(app, ["query", "keywords", "zebra", "--json"])
-
-        assert result.exit_code == 0
-        data = json.loads(result.stdout)
-        assert data["decisions"] == []
-        assert "0 of 0" in data["summary"] or data["summary"].startswith("0")
-
-
 class TestQueryMissingPaths:
     """Tests for missing-path survival and (missing) annotation in CLI queries."""
 
@@ -837,38 +746,6 @@ class TestQueryMissingPaths:
         assert "bound: src/live.py, src/gone_mixed.py (missing)" in output
         assert "d-deprecated" not in output
         assert "c-deprecated" not in output
-
-    def test_query_json_returns_missing_path_entries_with_raw_paths(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """query --json returns old missing-bound entries with raw paths and unchanged schema."""
-        store, paths = self._seed_missing_path_store(tmp_path, monkeypatch)
-        with (
-            patch("mementic.cli.context.resolve_paths", return_value=paths),
-            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
-        ):
-            result = runner.invoke(app, ["query", "--json", "zephyr"])
-
-        assert result.exit_code == 0, f"stderr: {result.stderr}"
-        data = json.loads(result.stdout)
-        assert set(data.keys()) == {"summary", "constraints", "decisions"}
-
-        c_by_id = {item["id"]: item for item in data["constraints"]}
-        d_by_id = {item["id"]: item for item in data["decisions"]}
-        assert set(c_by_id.keys()) == {"c-missing", "c-mixed", "c-pathless"}
-        assert set(d_by_id.keys()) == {"d-missing"}
-        assert "c-deprecated" not in c_by_id
-        assert "d-deprecated" not in d_by_id
-
-        for c_item in data["constraints"]:
-            assert set(c_item.keys()) == {"id", "description", "entities"}
-        for d_item in data["decisions"]:
-            assert set(d_item.keys()) == {"id", "title", "rationale", "entities"}
-
-        assert c_by_id["c-missing"]["entities"] == ["src/gone_c.py"]
-        assert c_by_id["c-mixed"]["entities"] == ["src/live.py", "src/gone_mixed.py"]
-        assert c_by_id["c-pathless"]["entities"] == []
-        assert d_by_id["d-missing"]["entities"] == ["src/gone_d.py"]
 
     def test_query_keywords_compact_returns_missing_path_entries(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1000,45 +877,10 @@ class TestQueryFile:
         assert "(#d-sibling)" in sibling_out
 
 
-class TestQueryFileJson:
-    """Tests for `mementic query file --json` output."""
+class TestQueryFilePrefixAndLiveness:
+    """Tests for ``mementic query file`` prefix matching and path liveness."""
 
-    def test_query_file_json_output(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """query file --json returns matched decisions and constraints."""
-        target = tmp_path / "src" / "auth.py"
-        target.parent.mkdir(parents=True)
-        target.write_text("x = 1", encoding="utf-8")
-        store = _make_store()
-        _seed_decision(
-            store,
-            "use-jwt",
-            rationale="Token-based authentication for API endpoints",
-            paths=["src/auth.py"],
-        )
-        _seed_constraint(
-            store,
-            "c-stateless",
-            description="Services must be stateless",
-            enforced_by="use-jwt",
-            paths=["src/auth.py"],
-        )
-        paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
-
-        with (
-            patch("mementic.cli.context.resolve_paths", return_value=paths),
-            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
-        ):
-            result = runner.invoke(app, ["query", "file", "src/auth.py", "--json"])
-
-        assert result.exit_code == 0, f"stderr: {result.stderr}"
-        data = json.loads(result.stdout)
-
-        assert data["file"] == "src/auth.py"
-        assert isinstance(data["summary"], str)
-        assert [decision["id"] for decision in data["decisions"]] == ["use-jwt"]
-        assert [constraint["id"] for constraint in data["constraints"]] == ["c-stateless"]
-
-    def test_query_file_json_prefix_opt_in(
+    def test_query_file_prefix_opt_in(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """query file matches exactly by default; --prefix opts into prefixes."""
@@ -1055,13 +897,18 @@ class TestQueryFileJson:
         )
 
         with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
-            exact = runner.invoke(app, ["query", "file", "src/io/", "--json"])
-            prefixed = runner.invoke(app, ["query", "file", "src/io/", "--prefix", "--json"])
+            exact = runner.invoke(app, ["query", "file", "src/io/", "-c"])
+            prefixed = runner.invoke(app, ["query", "file", "src/io/", "--prefix", "-c"])
 
-        assert exact.exit_code == 0
-        assert json.loads(exact.stdout)["decisions"] == []
-        assert prefixed.exit_code == 0
-        assert [d["id"] for d in json.loads(prefixed.stdout)["decisions"]] == ["io-decision"]
+        assert exact.exit_code == 0, f"stderr: {exact.stderr}"
+        exact_out = _strip_ansi(exact.stdout)
+        assert "[mementic: 0 constraints, 0 decisions | src/io]" in exact_out
+        assert "(#io-decision)" not in exact_out
+
+        assert prefixed.exit_code == 0, f"stderr: {prefixed.stderr}"
+        prefixed_out = _strip_ansi(prefixed.stdout)
+        assert "[mementic: 0 constraints, 1 decisions | src/io/]" in prefixed_out
+        assert "(#io-decision)" in prefixed_out
 
     def test_query_file_dead_paths_filtered_by_filesystem_check(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1083,13 +930,18 @@ class TestQueryFileJson:
         )
 
         with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
-            result = runner.invoke(app, ["query", "file", ghost, "--json"])
-            mixed = runner.invoke(app, ["query", "file", "alive.py", "--json"])
+            result = runner.invoke(app, ["query", "file", ghost, "-c"])
+            mixed = runner.invoke(app, ["query", "file", "alive.py", "-c"])
 
-        # Entry bound only to the dead path is filtered out entirely...
-        assert json.loads(result.stdout)["decisions"] == []
-        # ...while the entry with one surviving binding still matches.
-        assert [d["id"] for d in json.loads(mixed.stdout)["decisions"]] == ["mixed"]
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        result_out = _strip_ansi(result.stdout)
+        assert "[mementic: 0 constraints, 0 decisions | ghost.py]" in result_out
+        assert "(#ghost-only)" not in result_out
+
+        assert mixed.exit_code == 0, f"stderr: {mixed.stderr}"
+        mixed_out = _strip_ansi(mixed.stdout)
+        assert "[mementic: 0 constraints, 1 decisions | alive.py]" in mixed_out
+        assert "(#mixed)" in mixed_out
 
 
 class TestDeprecateMultiId:
@@ -1942,33 +1794,6 @@ class TestUnifiedQuery:
         assert rows[0].lstrip("│ ").startswith("use-jwt")
         assert rows[1].lstrip("│ ").startswith("old-auth")
 
-    def test_json_mode_omits_summary_line_and_excludes_deprecated(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """--json omits [mementic: ...] summary line and returns live-only JSON."""
-        store = _seed_query_store(tmp_path, monkeypatch)
-        _seed_decision(
-            store,
-            "old-auth",
-            title="Old Auth",
-            rationale="Legacy cookie authentication middleware",
-            created_at="2024-01-01T00:00:00Z",
-        )
-        store.deprecate("decision", "old-auth", reason="replaced", replaced_by="use-jwt")
-        monkeypatch.delitem(sys.modules, "mementic.console", raising=False)
-
-        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
-            result = runner.invoke(app, ["query", "--json", "authentication"])
-
-        assert "mementic.console" not in sys.modules
-
-        assert result.exit_code == 0, f"stderr: {result.stderr}"
-        assert "[mementic:" not in result.stdout
-        payload = json.loads(result.stdout)
-        decision_ids = [d["id"] for d in payload["decisions"]]
-        assert "use-jwt" in decision_ids
-        assert "old-auth" not in decision_ids
-
     def test_stop_words_only_returns_clean_empty_with_hint(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1978,7 +1803,6 @@ class TestUnifiedQuery:
         with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
             human = runner.invoke(app, ["query", "how", "do", "we", "the"])
             compact = runner.invoke(app, ["query", "-c", "how", "do", "we", "the"])
-            as_json = runner.invoke(app, ["query", "--json", "how", "do", "we", "the"])
 
         assert human.exit_code == 0, f"stderr: {human.stderr}"
         h_out = _strip_ansi(human.stdout)
@@ -1991,12 +1815,6 @@ class TestUnifiedQuery:
         assert c_out.count("[mementic:") == 1
         assert "[mementic: 0 of 0 constraints, 0 of 0 decisions |" in c_out
         assert "No searchable terms left after removing common stop words." in c_out
-
-        assert as_json.exit_code == 0, f"stderr: {as_json.stderr}"
-        assert "[mementic:" not in as_json.stdout
-        payload = json.loads(as_json.stdout)
-        assert payload["constraints"] == []
-        assert payload["decisions"] == []
 
     def test_hidden_aliases_keywords_and_search_work(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2025,15 +1843,14 @@ class TestUnifiedQuery:
     def test_missing_terms_does_not_leak_internal_command_name(self) -> None:
         """Missing terms and help/option errors never leak the hidden ``_query`` name."""
         compact_empty = runner.invoke(app, ["query", "-c"])
-        json_empty = runner.invoke(app, ["query", "--json"])
         compact_help = runner.invoke(app, ["query", "-c", "--help"])
         unknown_opt = runner.invoke(app, ["query", "--unknown-flag", "jwt"])
 
-        for result in (compact_empty, json_empty):
-            output = _strip_ansi(result.output)
-            assert result.exit_code == 2
-            assert "_query" not in output
-            assert "mementic query" in output
+        output = _strip_ansi(compact_empty.output)
+        assert compact_empty.exit_code == 2
+        assert "_query" not in output
+        assert "--json" not in output
+        assert "Usage: mementic query [-c/--compact] <topic or question>" in output
 
         assert compact_help.exit_code == 0
         assert "_query" not in _strip_ansi(compact_help.output)
@@ -2051,13 +1868,26 @@ class TestUnifiedQuery:
             human = runner.invoke(app, ["query", "--max-tokens", "5", "jwt"])
             kw = runner.invoke(app, ["query", "keywords", "--max-tokens", "5", "jwt"])
             compact = runner.invoke(app, ["query", "-c", "--max-tokens", "5", "jwt"])
-            as_json = runner.invoke(app, ["query", "--json", "--max-tokens", "5", "jwt"])
 
         assert human.exit_code == 2
         human_err = _strip_ansi(human.stderr or human.output)
         assert "--max-tokens" in human_err
         assert "context-pack" in human_err
+        assert "--json" not in human_err
 
         assert kw.exit_code == 0, f"stderr: {kw.stderr}"
         assert compact.exit_code == 0, f"stderr: {compact.stderr}"
-        assert as_json.exit_code == 0, f"stderr: {as_json.stderr}"
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["query", "--json", "jwt"],
+            ["query", "keywords", "--json", "jwt"],
+            ["query", "file", "src/auth.py", "--json"],
+        ],
+    )
+    def test_json_flag_rejected_on_query_commands(self, args: list[str]) -> None:
+        """``--json`` is retired from query, query keywords, and query file."""
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2
+        assert "No such option: --json" in _strip_ansi(result.stderr or result.output)

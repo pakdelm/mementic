@@ -165,12 +165,11 @@ rules bound to files or ancestor directories. `--rationale` is required on
 short forms are `-e` and `-r`, except on `deprecate`, where `-r` means
 `--reason`.
 
-`mementic query` and `query file` both take `--json` for scripts and `--compact`
-(`-c`) for plain text. `query files` takes `--compact` (`-c`) and
-`--max-tokens N` for the merged trace budget; it has no `--json` or `--prefix`.
-Compact output is the `[mementic: ...]` echo line plus the pack text with no
-panel around it, where the echo line carries shown and matched counts plus the
-terms or paths that were queried.
+`mementic query`, `query file`, and `query files` all take `--compact` (`-c`)
+for plain text; `query files` also takes `--max-tokens N` for the merged trace
+budget (and has no `--prefix`). Compact output is the `[mementic: ...]` echo
+line plus the pack text with no panel around it, where the echo line carries
+shown and matched counts plus the terms or paths that were queried.
 
 ### The enforcement instruction (summary)
 
@@ -268,9 +267,9 @@ If any of that sounds like fun to fix, contributions are welcome. See
 |---|---|
 | `mementic --version` | Print the installed package version and exit |
 | `mementic init [--graph-only]` | Create `.mementic/graph.db` when missing (idempotent) and create or update the AGENTS.md enforcement section; `--graph-only` skips the AGENTS.md sync |
-| `mementic query [-c/--compact] [--json] <topic or question>` | Get ranked context for a task (FTS5 BM25 search; `query keywords` and `query search` remain as hidden aliases) |
-| `mementic query file <path> [--prefix] [--json] [-c/--compact]` | Constraints and decisions for a file (exact path and ancestor-directory match by default) |
-| `mementic query files <path...> [--max-tokens N] [-c/--compact]` | Merged constraints and decisions for several files (exact + ancestor-directory match; no `--json` or `--prefix`) |
+| `mementic query [-c/--compact] <topic or question>` | Get ranked context for a task (FTS5 BM25 search; `query keywords` and `query search` remain as hidden aliases) |
+| `mementic query file <path> [--prefix] [-c/--compact]` | Constraints and decisions for a file (exact path and ancestor-directory match by default) |
+| `mementic query files <path...> [--max-tokens N] [-c/--compact]` | Merged constraints and decisions for several files (exact + ancestor-directory match; no `--prefix`) |
 | `mementic query stats` | Store statistics |
 | `mementic add decision <title> --rationale TEXT [--entity PATH]` | Record a decision (duplicates resolved automatically) |
 | `mementic add constraint <desc> [--entity PATH] [-d/--decision-id ID]` | Record a constraint (duplicates resolved automatically); `--decision-id` accepts an exact slug or unique prefix (min 3 chars) |

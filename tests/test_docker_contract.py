@@ -82,8 +82,8 @@ mementic init
 test -f AGENTS.md
 test -f .mementic/graph.db
 mementic add decision "Use JWT Auth" -r "Token-based authentication" -e {entity_rel}
-mementic query file {entity_rel} --json > /tmp/result.json
-grep -q 'use-jwt-auth' /tmp/result.json
+mementic query file {entity_rel} -c > /tmp/result.txt
+grep -q 'use-jwt-auth' /tmp/result.txt
 cd {child_rel}
 if mementic query stats > /tmp/child.out 2>&1; then
   echo "child query unexpectedly succeeded" >&2
