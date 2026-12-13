@@ -33,6 +33,11 @@ _STOP_WORDS_HINT = (
     "No searchable terms left after removing common stop words. Try specific topic keywords."
 )
 
+_COL_ID: str = "ID"
+_COL_TITLE: str = "Title"
+_COL_DESCRIPTION: str = "Description"
+_COL_RATIONALE: str = "Rationale"
+
 
 class _DefaultQueryContext(typer.Context):
     """Context for the hidden default query command that hides ``_query`` from paths."""
@@ -149,7 +154,7 @@ def _run_pack_query(
     )
 
 
-def _run_human_search(terms: list[str], *, show_snippets: bool) -> None:
+def _run_human_search(terms: list[str], *, show_rationale: bool) -> None:
     """Run an FTS5 BM25 human-readable query including deprecated entries."""
     with context.resolve_store() as store:
         store_result = search_store(store, terms)
@@ -169,7 +174,6 @@ def _run_human_search(terms: list[str], *, show_snippets: bool) -> None:
 
     from mementic.cli.views import SUPERSEDED_HEADER, format_successor_cell
     from mementic.console import (
-        COLOR_DIM,
         COLOR_HEADER,
         COLOR_ID,
         COLOR_WARN,
@@ -187,21 +191,21 @@ def _run_human_search(terms: list[str], *, show_snippets: bool) -> None:
     panel_lines: list[Any] = []
     if search_result.decisions:
         decisions_table = table(
-            show_header=bool(decision_successors) or show_snippets,
+            show_header=bool(decision_successors) or show_rationale,
             show_edge=False,
             padding=(0, 1),
         )
-        decisions_table.add_column("ID", style=COLOR_ID)
-        decisions_table.add_column("Title")
-        if show_snippets:
-            decisions_table.add_column("Match", style=COLOR_DIM)
+        decisions_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
+        decisions_table.add_column(_COL_TITLE, overflow="fold")
+        if show_rationale:
+            decisions_table.add_column(_COL_RATIONALE, overflow="fold")
         if decision_successors:
-            decisions_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN)
+            decisions_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN, overflow="fold")
         for decision_match in search_result.decisions:
             decision = decision_match.entry
             row = [escape(decision.id), escape(decision.title)]
-            if show_snippets:
-                row.append(escape(decision_match.snippet))
+            if show_rationale:
+                row.append(escape(decision.rationale))
             if decision_successors:
                 successors = decision_successors.get(decision.id, [])
                 row.append(escape(format_successor_cell(successors)))
@@ -215,21 +219,17 @@ def _run_human_search(terms: list[str], *, show_snippets: bool) -> None:
         if panel_lines:
             panel_lines.append(text(""))
         constraints_table = table(
-            show_header=bool(constraint_successors) or show_snippets,
+            show_header=bool(constraint_successors) or show_rationale,
             show_edge=False,
             padding=(0, 1),
         )
-        constraints_table.add_column("ID", style=COLOR_ID)
-        constraints_table.add_column("Description")
-        if show_snippets:
-            constraints_table.add_column("Match", style=COLOR_DIM)
+        constraints_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
+        constraints_table.add_column(_COL_DESCRIPTION, overflow="fold")
         if constraint_successors:
-            constraints_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN)
+            constraints_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN, overflow="fold")
         for constraint_match in search_result.constraints:
             constraint = constraint_match.entry
             row = [escape(constraint.id), escape(constraint.description)]
-            if show_snippets:
-                row.append(escape(constraint_match.snippet))
             if constraint_successors:
                 successors = constraint_successors.get(constraint.id, [])
                 row.append(escape(format_successor_cell(successors)))
@@ -252,7 +252,7 @@ def _run_query(
     json_output: bool = False,
     compact: bool = False,
     include_deprecated: bool = True,
-    show_snippets: bool = True,
+    show_rationale: bool = True,
 ) -> None:
     """Dispatch a query across JSON, compact pack, and human search modes."""
     _validate_max_tokens(max_tokens)
@@ -271,7 +271,7 @@ def _run_query(
             err=True,
         )
         raise typer.Exit(code=2)
-    _run_human_search(terms, show_snippets=show_snippets)
+    _run_human_search(terms, show_rationale=show_rationale)
 
 
 @query_app.command(name="_query", hidden=True, cls=_DefaultQueryCommand)
@@ -306,7 +306,7 @@ def _query(
         json_output=json_output,
         compact=compact,
         include_deprecated=True,
-        show_snippets=True,
+        show_rationale=True,
     )
 
 
@@ -335,7 +335,7 @@ def keywords(
         json_output=json_output,
         compact=compact,
         include_deprecated=False,
-        show_snippets=False,
+        show_rationale=False,
     )
 
 
@@ -417,7 +417,7 @@ def search(
 
     Deprecated entries stay searchable.
     """
-    _run_query(terms, include_deprecated=True, show_snippets=False)
+    _run_query(terms, include_deprecated=True, show_rationale=False)
 
 
 @query_app.command()

@@ -1288,3 +1288,69 @@ class TestSuccessorLink:
         assert store.get_successor_map("decision", ["old"]) == {
             "old": [("first", "Title first"), ("second", "Title second")]
         }
+
+
+def test_get_audit_entries_supports_offset_and_zero_limit(store: MementicStore) -> None:
+    """Audit paging supports offset slicing and limit=0 for all remaining rows."""
+    for idx in range(1, 6):
+        _add_decision(store, f"d-{idx}")
+    all_entries = store.get_audit_entries(limit=0)
+    assert [entry["entity_id"] for entry in all_entries] == ["d-5", "d-4", "d-3", "d-2", "d-1"]
+    paged = store.get_audit_entries(limit=2, offset=1)
+    assert [entry["entity_id"] for entry in paged] == ["d-4", "d-3"]
+    tail = store.get_audit_entries(limit=0, offset=3)
+    assert [entry["entity_id"] for entry in tail] == ["d-2", "d-1"]
+
+
+@pytest.mark.parametrize(
+    "bad_kwargs",
+    [{"limit": -1}, {"offset": -1}, {"limit": -2, "offset": 0}],
+)
+def test_get_audit_entries_rejects_negative_limit_or_offset(
+    store: MementicStore,
+    bad_kwargs: dict[str, int],
+) -> None:
+    """Negative limit or offset raises ValueError."""
+    with pytest.raises(ValueError):
+        store.get_audit_entries(**bad_kwargs)
+
+
+def test_list_ref_entries_filters_by_kind(store: MementicStore) -> None:
+    """list_ref_entries filters by requested kinds and returns (kind, id, label)."""
+    _add_decision(store, "z-dec")
+    _add_decision(store, "a-dec")
+    _add_constraint(store, "m-con", description="Enforce async I/O")
+
+    assert store.list_ref_entries() == [
+        ("decision", "a-dec", "Title a-dec"),
+        ("constraint", "m-con", "Enforce async I/O"),
+        ("decision", "z-dec", "Title z-dec"),
+    ]
+    assert store.list_ref_entries(kinds=("decision",)) == [
+        ("decision", "a-dec", "Title a-dec"),
+        ("decision", "z-dec", "Title z-dec"),
+    ]
+    assert store.list_ref_entries(kinds=("constraint",)) == [
+        ("constraint", "m-con", "Enforce async I/O"),
+    ]
+    assert store.list_ref_entries(kinds=()) == []
+
+
+def test_list_ref_entries_includes_deprecated_entries(store: MementicStore) -> None:
+    """list_ref_entries returns both live and deprecated entries."""
+    _add_decision(store, "old-dec")
+    _add_constraint(store, "old-con", description="Old rule")
+    store.deprecate("decision", "old-dec", reason="retired")
+    store.deprecate("constraint", "old-con", reason="retired")
+
+    assert store.list_ref_entries() == [
+        ("constraint", "old-con", "Old rule"),
+        ("decision", "old-dec", "Title old-dec"),
+    ]
+
+
+@pytest.mark.parametrize("bad_kind", ["entity", "", "DECISION", "rule"])
+def test_list_ref_entries_rejects_unknown_kind(store: MementicStore, bad_kind: str) -> None:
+    """list_ref_entries raises ValueError for unsupported entry kinds."""
+    with pytest.raises(ValueError, match="kind must be"):
+        store.list_ref_entries(kinds=(bad_kind,))

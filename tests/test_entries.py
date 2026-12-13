@@ -17,6 +17,7 @@ from mementic.entries import (
     MissingDecisionError,
     word_overlap,
 )
+from mementic.refs import AmbiguousRefError
 from mementic.store import MementicStore
 
 
@@ -334,3 +335,143 @@ def test_deprecate_many_records_constraint_successor(store: MementicStore) -> No
     assert records[0]["replaced_by"] == "new-rule"
     latest = store.get_audit_entries(limit=1)[0]
     assert json.loads(latest["details"])["replaced_by"] == "new-rule"
+
+
+def test_deprecate_many_resolves_unique_prefixes_and_successor(store: MementicStore) -> None:
+    _seed_decision(store, "use-jwt-auth", title="Use JWT Auth")
+    store.add_constraint(
+        entry_id="services-must-be-stateless",
+        description="Services must be stateless",
+        created_at="2024-01-01T00:00:00+00:00",
+    )
+    _seed_decision(store, "use-signed-tokens", title="Use Signed Tokens")
+
+    results = EntryWriter(store).deprecate_many(
+        ["USE-JWT", "serv", "missing-id"],
+        reason="superseded",
+        replaced_by="USE-SIGNED",
+    )
+
+    assert [result.outcome for result in results] == [
+        DeprecateOutcome.DEPRECATED,
+        DeprecateOutcome.DEPRECATED,
+        DeprecateOutcome.NOT_FOUND,
+    ]
+    assert [result.entry_id for result in results] == [
+        "use-jwt-auth",
+        "services-must-be-stateless",
+        "missing-id",
+    ]
+    assert [result.replaced_by for result in results] == [
+        "use-signed-tokens",
+        "use-signed-tokens",
+        None,
+    ]
+    assert store.is_deprecated("decision", "use-jwt-auth") is True
+    assert store.is_deprecated("constraint", "services-must-be-stateless") is True
+    assert store.is_deprecated("decision", "use-signed-tokens") is False
+
+
+def test_deprecate_many_aborts_before_write_on_ambiguous_prefix(store: MementicStore) -> None:
+    _seed_decision(store, "unique-old-rule", title="Unique Old Rule")
+    _seed_decision(store, "use-sqlite", title="Use SQLite")
+    _seed_decision(store, "use-sqlite-wal", title="Use SQLite WAL")
+    _seed_decision(store, "live-successor", title="Live Successor")
+    audit_before = store.count_audit_entries()
+
+    with pytest.raises(AmbiguousRefError) as excinfo:
+        EntryWriter(store).deprecate_many(
+            ["unique-old", "use-sql"],
+            reason="cleanup",
+            replaced_by="live-suc",
+        )
+
+    assert [candidate.id for candidate in excinfo.value.candidates] == [
+        "use-sqlite",
+        "use-sqlite-wal",
+    ]
+    assert store.is_deprecated("decision", "unique-old-rule") is False
+    assert store.get_all_deprecations() == []
+    assert store.count_audit_entries() == audit_before
+
+
+def test_deprecate_many_aborts_before_write_on_ambiguous_replaced_by(
+    store: MementicStore,
+) -> None:
+    _seed_decision(store, "unique-old-rule", title="Unique Old Rule")
+    _seed_decision(store, "use-sqlite", title="Use SQLite")
+    _seed_decision(store, "use-sqlite-wal", title="Use SQLite WAL")
+    audit_before = store.count_audit_entries()
+
+    with pytest.raises(AmbiguousRefError) as excinfo:
+        EntryWriter(store).deprecate_many(
+            ["unique-old"],
+            reason="cleanup",
+            replaced_by="use-sql",
+        )
+
+    assert [candidate.id for candidate in excinfo.value.candidates] == [
+        "use-sqlite",
+        "use-sqlite-wal",
+    ]
+    assert store.is_deprecated("decision", "unique-old-rule") is False
+    assert store.get_all_deprecations() == []
+    assert store.count_audit_entries() == audit_before
+
+
+def test_add_constraint_resolves_decision_prefix_and_rejects_ambiguous(
+    store: MementicStore,
+) -> None:
+    _seed_decision(store, "alpha-only-decision", title="Alpha Only Decision")
+    store.add_constraint(
+        entry_id="alpha-only-constraint",
+        description="Alpha Only Constraint",
+        created_at="2024-01-01T00:00:00+00:00",
+    )
+    _seed_decision(store, "use-sqlite", title="Use SQLite")
+    _seed_decision(store, "use-sqlite-wal", title="Use SQLite WAL")
+
+    created = EntryWriter(store).add_constraint(
+        description="Keep WAL enabled",
+        enforced_by="ALPHA-ONLY",
+    )
+
+    assert created.outcome is AddOutcome.CREATED
+    stored = store.get_constraint(created.entry_id)
+    assert stored is not None
+    assert stored.enforced_by == "alpha-only-decision"
+
+    with pytest.raises(AmbiguousRefError) as excinfo:
+        EntryWriter(store).add_constraint(
+            description="Strict SQLite",
+            enforced_by="use-sql",
+        )
+
+    assert [candidate.id for candidate in excinfo.value.candidates] == [
+        "use-sqlite",
+        "use-sqlite-wal",
+    ]
+    assert store.get_constraint("strict-sqlite") is None
+
+
+def test_deprecate_many_rejects_self_successor_via_prefix(store: MementicStore) -> None:
+    _seed_decision(store, "alpha-rule", title="Alpha Rule")
+
+    with pytest.raises(InvalidSuccessorError) as excinfo:
+        EntryWriter(store).deprecate_many(["alp"], replaced_by="ALPHA-R")
+
+    assert excinfo.value.successor_id == "alpha-rule"
+    assert str(excinfo.value) == "successor 'alpha-rule' is being deprecated in the same command"
+    assert store.is_deprecated("decision", "alpha-rule") is False
+
+
+def test_add_constraint_rejects_short_non_exact_decision_prefix(store: MementicStore) -> None:
+    _seed_decision(store, "alpha-rule", title="Alpha Rule")
+
+    with pytest.raises(MissingDecisionError) as excinfo:
+        EntryWriter(store).add_constraint(
+            description="Must stay strict",
+            enforced_by="al",
+        )
+
+    assert excinfo.value.decision_id == "al"

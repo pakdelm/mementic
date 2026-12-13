@@ -273,13 +273,13 @@ If any of that sounds like fun to fix, contributions are welcome. See
 | `mementic query files <path...> [--max-tokens N] [-c/--compact]` | Merged constraints and decisions for several files (exact + ancestor-directory match; no `--json` or `--prefix`) |
 | `mementic query stats` | Store statistics |
 | `mementic add decision <title> --rationale TEXT [--entity PATH]` | Record a decision (duplicates resolved automatically) |
-| `mementic add constraint <desc> [--entity PATH]` | Record a constraint (duplicates resolved automatically) |
-| `mementic deprecate <id...> [--reason REASON]` | Deprecate rules |
-| `mementic history [id]` | Deprecation records; with an ID, follow the replacement chain |
+| `mementic add constraint <desc> [--entity PATH] [-d/--decision-id ID]` | Record a constraint (duplicates resolved automatically); `--decision-id` accepts an exact slug or unique prefix (min 3 chars) |
+| `mementic deprecate <id...> [--reason REASON] [--replaced-by ID]` | Deprecate rules; `<id...>` and `--replaced-by` accept an exact slug or unique prefix (min 3 chars) |
+| `mementic history [id] [-n/--n N] [--offset N] [-c/--compact]` | Deprecation records (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV); with an ID (exact slug or unique prefix, min 3 chars), follow the replacement chain |
 | `mementic status` | Health checklist |
 | `mementic check [--base REF] [--decisions]` | Live rules bound to files changed in `git diff` (informational, exits 0 on matches); `--base REF` diffs against the merge-base with REF, so committed branch work is listed too |
-| `mementic list [decisions\|constraints\|entities]` | List everything |
-| `mementic log [-n N]` | Recent changes |
+| `mementic list [decisions\|constraints\|entities] [-n/--n N] [--offset N] [-c/--compact]` | List entries newest-first (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV) |
+| `mementic log [-n/--n N] [--offset N] [-c/--compact]` | Recent changes (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV) |
 
 For a single-word query that matches a `query` subcommand name (`file`, `files`,
 `stats`, `keywords`, `search`), prefix it with `--` (for example,
@@ -287,6 +287,15 @@ For a single-word query that matches a `query` subcommand name (`file`, `files`,
 `mementic query "file permissions"` route to search automatically, whereas
 quoting a single word like `mementic query "search"` still invokes the
 subcommand because the shell strips quotes before `mementic` sees the arguments.
+
+Browsing commands (`list decisions`, `list constraints`, `list entities`,
+`history`, and `log`) page newest-first with `-n`/`--n` (`0` = all) and
+`--offset`, emit a next-page footer when truncated, render full untruncated
+slugs in tables, and support `-c`/`--compact` for plain tab-separated output.
+Commands that accept rule IDs (`deprecate`, `deprecate --replaced-by`,
+`history`, and `add constraint --decision-id`) resolve an exact slug or a
+case-insensitive unique slug prefix (minimum 3 characters), failing with exit
+code 1 and writing nothing if a prefix is ambiguous.
 
 ## Storage
 

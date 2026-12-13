@@ -16,15 +16,22 @@ from mementic.console import (
     text,
 )
 from mementic.entries import DeprecateOutcome, EntryWriter, InvalidSuccessorError
+from mementic.refs import AmbiguousRefError
 
 
 def deprecate(
-    ids: list[str] = typer.Argument(..., help="Decision or constraint IDs to deprecate"),
+    ids: list[str] = typer.Argument(
+        ...,
+        help="Decision or constraint IDs to deprecate (exact slug or unique prefix, min 3 chars)",
+    ),
     reason: str = typer.Option("", "--reason", "-r", help="Reason for deprecation"),
     replaced_by: str | None = typer.Option(
         None,
         "--replaced-by",
-        help="ID of the live entry that replaces each deprecated entry",
+        help=(
+            "ID of the live entry that replaces each deprecated entry "
+            "(exact slug or unique prefix, min 3 chars)"
+        ),
     ),
 ) -> None:
     """Mark one or more decisions or constraints as deprecated.
@@ -37,7 +44,7 @@ def deprecate(
     with context.resolve_store() as store:
         try:
             results = EntryWriter(store).deprecate_many(ids, reason, replaced_by)
-        except InvalidSuccessorError as exc:
+        except (AmbiguousRefError, InvalidSuccessorError) as exc:
             typer.echo(f"Error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
         except (sqlite3.Error, OSError) as exc:

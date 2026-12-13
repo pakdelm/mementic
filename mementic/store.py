@@ -39,6 +39,8 @@ from mementic.schema import (
 
 _MAX_STAMP_RETRIES = 10
 _IN_CHUNK_SIZE = 500
+DEFAULT_REF_KINDS: tuple[str, ...] = ("decision", "constraint")
+_VALID_REF_KINDS: frozenset[str] = frozenset(DEFAULT_REF_KINDS)
 
 
 def _insert_deprecation(conn: sqlite3.Connection, row: tuple) -> str:
@@ -1191,15 +1193,72 @@ class MementicStore:
         conn = self._conn_or_raise()
         return int(conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0])
 
-    def get_audit_entries(self, limit: int = DEFAULT_AUDIT_LIMIT) -> list[sqlite3.Row]:
+    def get_audit_entries(
+        self,
+        limit: int = DEFAULT_AUDIT_LIMIT,
+        *,
+        offset: int = 0,
+    ) -> list[sqlite3.Row]:
         """Return recent audit log entries, newest first.
 
         Args:
-            limit: Maximum number of entries to return.
+            limit: Maximum number of entries to return, or ``0`` for all
+                entries from ``offset``.
+            offset: Number of newest rows to skip before returning results.
 
         Returns:
             List of ``sqlite3.Row`` objects with keys: id, entity_type,
             entity_id, action, details, source, timestamp.
+
+        Raises:
+            ValueError: If ``limit`` or ``offset`` is negative.
         """
+        if limit < 0:
+            raise ValueError(f"limit must be >= 0, got {limit}")
+        if offset < 0:
+            raise ValueError(f"offset must be >= 0, got {offset}")
         conn = self._conn_or_raise()
-        return conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        effective_limit = -1 if limit == 0 else limit
+        return conn.execute(
+            "SELECT * FROM audit_log ORDER BY id DESC LIMIT ? OFFSET ?",
+            (effective_limit, offset),
+        ).fetchall()
+
+    def list_ref_entries(
+        self,
+        kinds: Sequence[str] = DEFAULT_REF_KINDS,
+    ) -> list[tuple[str, str, str]]:
+        """Return ``(kind, id, label)`` tuples for all entries of the given kinds.
+
+        Includes both live and deprecated entries ordered by ``id`` (and
+        ``kind`` on ties).
+
+        Args:
+            kinds: Entry kinds to include (``"decision"`` and/or
+                ``"constraint"``).
+
+        Returns:
+            List of ``(kind, id, label)`` tuples where ``label`` is the
+            decision title or constraint description.
+
+        Raises:
+            ValueError: If ``kinds`` contains an unknown entry kind.
+        """
+        selected: list[str] = []
+        for kind in kinds:
+            if kind not in _VALID_REF_KINDS:
+                raise ValueError(f"kind must be 'decision' or 'constraint', got {kind!r}")
+            if kind not in selected:
+                selected.append(kind)
+        if not selected:
+            return []
+        conn = self._conn_or_raise()
+        parts = [
+            "SELECT 'decision' AS kind, id, title AS label FROM decisions"
+            if kind == "decision"
+            else "SELECT 'constraint' AS kind, id, description AS label FROM constraints"
+            for kind in selected
+        ]
+        sql = " UNION ALL ".join(parts) + " ORDER BY id, kind"
+        rows = conn.execute(sql).fetchall()
+        return [(str(row[0]), str(row[1]), str(row[2])) for row in rows]
