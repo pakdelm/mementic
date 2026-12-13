@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections.abc import Generator
 from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from typer.testing import CliRunner
 
 from mementic.cli import app
 from mementic.cli.views import format_successor_cell
+from mementic.context import DEAD_PATH_GRACE_HOURS
 from mementic.paths import ProjectPaths
 from mementic.store import MementicStore
 
@@ -753,6 +755,95 @@ class TestQueryKeywordsJson:
         assert "0 of 0" in data["summary"] or data["summary"].startswith("0")
 
 
+class TestQueryFile:
+    """Tests for ``mementic query file`` text and compact output."""
+
+    def test_query_file_matches_ancestor_directories_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """query file matches ancestor directory bindings once without sibling leak."""
+        monkeypatch.chdir(tmp_path)
+        login = tmp_path / "src" / "auth" / "login.py"
+        login.parent.mkdir(parents=True)
+        login.write_text("x = 1\n", encoding="utf-8")
+        sibling = tmp_path / "src" / "authx.py"
+        sibling.write_text("x = 1\n", encoding="utf-8")
+
+        store = _make_store()
+        _seed_constraint(
+            store,
+            "c-src",
+            description="Src boundary",
+            paths=["src"],
+        )
+        _seed_constraint(
+            store,
+            "c-auth-slash",
+            description="Auth slash boundary",
+            paths=["src/auth/"],
+        )
+        _seed_constraint(
+            store,
+            "c-multi",
+            description="Multi ancestor constraint",
+            paths=["src", "src/auth"],
+        )
+        _seed_constraint(
+            store,
+            "c-sibling",
+            description="Sibling authx constraint",
+            paths=["src/authx.py"],
+        )
+        _seed_decision(
+            store,
+            "d-auth-slash",
+            title="Auth Slash Decision",
+            rationale="Auth rules",
+            paths=["src/auth/"],
+        )
+        _seed_decision(
+            store,
+            "d-multi",
+            title="Multi Ancestor Decision",
+            rationale="Shared across src and auth",
+            paths=["src", "src/auth"],
+        )
+        _seed_decision(
+            store,
+            "d-sibling",
+            title="Sibling Authx Decision",
+            rationale="Only for authx",
+            paths=["src/authx.py"],
+        )
+        paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
+
+        with (
+            patch("mementic.cli.context.resolve_paths", return_value=paths),
+            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
+        ):
+            login_result = runner.invoke(app, ["query", "file", "src/auth/login.py", "-c"])
+            sibling_result = runner.invoke(app, ["query", "file", "src/authx.py", "-c"])
+
+        assert login_result.exit_code == 0, f"stderr: {login_result.stderr}"
+        login_out = _strip_ansi(login_result.stdout)
+        assert "[mementic: 3 constraints, 2 decisions | src/auth/login.py]" in login_out
+        assert login_out.count("#c-src") == 1
+        assert login_out.count("#c-auth-slash") == 1
+        assert login_out.count("#c-multi") == 1
+        assert "#c-sibling" not in login_out
+        assert login_out.count("(#d-auth-slash)") == 1
+        assert login_out.count("(#d-multi)") == 1
+        assert "(#d-sibling)" not in login_out
+
+        assert sibling_result.exit_code == 0, f"stderr: {sibling_result.stderr}"
+        sibling_out = _strip_ansi(sibling_result.stdout)
+        assert "[mementic: 3 constraints, 2 decisions | src/authx.py]" in sibling_out
+        assert "#c-auth-slash" not in sibling_out
+        assert "(#d-auth-slash)" not in sibling_out
+        assert "#c-sibling" in sibling_out
+        assert "(#d-sibling)" in sibling_out
+
+
 class TestQueryFileJson:
     """Tests for `mementic query file --json` output."""
 
@@ -1029,6 +1120,23 @@ class TestAddDecisionAutoResolve:
         assert "Added decision some-decision" in output
         assert "accepted" not in output.lower()
 
+    def test_rejects_dot_entity_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Passing -e . exits 1 with an actionable error and writes nothing."""
+        monkeypatch.chdir(tmp_path)
+
+        store = _make_store()
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(
+                app,
+                ["add", "decision", "Title", "-r", "Why", "-e", "."],
+            )
+
+        assert result.exit_code == 1
+        output = _strip_ansi(result.stdout + result.stderr)
+        assert "omit --entity" in output
+        assert store.get_live_decisions() == []
+        assert store.stats()["paths"] == 0
+
 
 class TestAddConstraintAutoResolve:
     """Tests for `mementic add constraint` auto-resolve rules."""
@@ -1119,6 +1227,119 @@ class TestAddConstraintAutoResolve:
         output = _strip_ansi(result.stdout + result.stderr)
         assert "Added constraint no-raw-sql-in-handlers" in output
         assert "active" not in output.lower()
+
+    def test_pathless_constraint_accepted_without_entity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A constraint added with zero -e options succeeds with empty paths."""
+        monkeypatch.chdir(tmp_path)
+
+        store = _make_store()
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(
+                app,
+                ["add", "constraint", "All handlers must be stateless"],
+            )
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        c = store.get_constraint("all-handlers-must-be-stateless")
+        assert c is not None
+        assert c.paths == []
+        assert store.stats()["paths"] == 0
+
+    def test_constraint_with_file_and_dir_entities_unchanged(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Multiple -e options (files and directories) store all canonical paths."""
+        monkeypatch.chdir(tmp_path)
+
+        store = _make_store()
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(
+                app,
+                [
+                    "add",
+                    "constraint",
+                    "Handlers must validate input",
+                    "-e",
+                    "src/api.py",
+                    "-e",
+                    "src/services",
+                ],
+            )
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        c = store.get_constraint("handlers-must-validate-input")
+        assert c is not None
+        assert c.paths == ["src/api.py", "src/services"]
+
+    @pytest.mark.parametrize("bad_entity", [".", "./", ""])
+    def test_rejects_dot_or_empty_entity_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_entity: str
+    ) -> None:
+        """Passing -e ., -e ./, or -e '' exits 1 with an actionable error and writes nothing."""
+        monkeypatch.chdir(tmp_path)
+
+        store = _make_store()
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(
+                app,
+                ["add", "constraint", "Rule", "-e", bad_entity],
+            )
+
+        assert result.exit_code == 1
+        output = _strip_ansi(result.stdout + result.stderr)
+        assert "omit --entity" in output
+        assert store.get_live_constraints() == []
+        assert store.stats()["paths"] == 0
+
+    def test_query_retrieves_pathless_and_path_bound_constraints(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """query -c keeps pathless constraints past the grace window alongside live bound ones."""
+        monkeypatch.chdir(tmp_path)
+        live_file = tmp_path / "src" / "api.py"
+        live_file.parent.mkdir(parents=True, exist_ok=True)
+        live_file.write_text("# api\n", encoding="utf-8")
+
+        old_stamp = (datetime.now(UTC) - timedelta(hours=DEAD_PATH_GRACE_HOURS + 5)).isoformat()
+        store = _make_store()
+        _seed_constraint(
+            store,
+            "old-pathless-handlers",
+            description="Old pathless handlers rule",
+            created_at=old_stamp,
+            paths=[],
+        )
+        _seed_constraint(
+            store,
+            "live-bound-handlers",
+            description="Live bound handlers rule",
+            created_at=old_stamp,
+            paths=["src/api.py"],
+        )
+        _seed_constraint(
+            store,
+            "dead-bound-handlers",
+            description="Dead bound handlers rule",
+            created_at=old_stamp,
+            paths=["src/deleted.py"],
+        )
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            add_res = runner.invoke(
+                app,
+                ["add", "constraint", "Fresh pathless handlers rule"],
+            )
+            query_res = runner.invoke(app, ["query", "-c", "handlers"])
+
+        assert add_res.exit_code == 0, f"stderr: {add_res.stderr}"
+        assert query_res.exit_code == 0, f"stderr: {query_res.stderr}"
+        output = _strip_ansi(query_res.stdout)
+        assert "old-pathless-handlers" in output
+        assert "fresh-pathless-handlers-rule" in output
+        assert "live-bound-handlers" in output
+        assert "dead-bound-handlers" not in output
 
 
 class TestInitStub:

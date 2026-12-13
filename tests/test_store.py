@@ -743,6 +743,82 @@ class TestPathQueries:
             "src/models/types.py",
         ]
 
+    def test_ancestor_directory_matches_without_sibling_leak(
+        self,
+        store: MementicStore,
+    ) -> None:
+        _add_constraint(store, "c-src", paths=["src"])
+        _add_constraint(store, "c-src-slash", paths=["src/"])
+        _add_constraint(store, "c-auth", paths=["src/auth"])
+        _add_constraint(store, "c-auth-slash", paths=["src/auth/"])
+        _add_decision(store, "d-src", paths=["src"])
+        _add_decision(store, "d-src-slash", paths=["src/"])
+        _add_decision(store, "d-auth", paths=["src/auth"])
+        _add_decision(store, "d-auth-slash", paths=["src/auth/"])
+
+        assert store.get_path_matches("constraint", "src/auth.py") == {
+            "c-src": {"src"},
+            "c-src-slash": {"src/"},
+        }
+        assert store.get_path_matches("decision", "src/auth.py") == {
+            "d-src": {"src"},
+            "d-src-slash": {"src/"},
+        }
+        assert [c.id for c in store.get_constraints_for_path("src/auth.py")] == [
+            "c-src",
+            "c-src-slash",
+        ]
+        assert [(d.id, overlap) for d, overlap in store.get_decisions_for_path("src/auth.py")] == [
+            ("d-src", 1),
+            ("d-src-slash", 1),
+        ]
+
+        assert store.get_path_matches("constraint", "src/authx.py") == {
+            "c-src": {"src"},
+            "c-src-slash": {"src/"},
+        }
+        assert [c.id for c in store.get_constraints_for_path("src/authx.py")] == [
+            "c-src",
+            "c-src-slash",
+        ]
+        assert [(d.id, overlap) for d, overlap in store.get_decisions_for_path("src/authx.py")] == [
+            ("d-src", 1),
+            ("d-src-slash", 1),
+        ]
+
+    def test_multiple_matching_ancestors_return_entry_once(
+        self,
+        store: MementicStore,
+    ) -> None:
+        _add_constraint(store, "c-multi", paths=["src", "src/auth"])
+        _add_decision(store, "d-multi", paths=["src", "src/auth"])
+
+        assert store.get_path_matches("constraint", "src/auth/login.py") == {
+            "c-multi": {"src", "src/auth"},
+        }
+        assert store.get_path_matches("decision", "src/auth/login.py") == {
+            "d-multi": {"src", "src/auth"},
+        }
+        assert [c.id for c in store.get_constraints_for_path("src/auth/login.py")] == ["c-multi"]
+        assert [
+            (d.id, overlap) for d, overlap in store.get_decisions_for_path("src/auth/login.py")
+        ] == [("d-multi", 2)]
+
+    def test_absolute_path_does_not_expand_ancestors(
+        self,
+        store: MementicStore,
+    ) -> None:
+        _add_constraint(store, "c-posix", paths=["/repo"])
+        _add_constraint(store, "c-drive", paths=["C:/repo"])
+        _add_decision(store, "d-posix", paths=["/repo"])
+        _add_decision(store, "d-drive", paths=["C:/repo"])
+
+        for query_path in ("/repo/src/a.py", "C:/repo/src/a.py"):
+            assert store.get_path_matches("constraint", query_path) == {}
+            assert store.get_path_matches("decision", query_path) == {}
+            assert store.get_constraints_for_path(query_path) == []
+            assert store.get_decisions_for_path(query_path) == []
+
 
 class TestConstraintPathSets:
     def test_get_constraints_for_paths_matches_exact_paths(self, store: MementicStore) -> None:

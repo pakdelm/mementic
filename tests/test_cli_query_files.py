@@ -393,3 +393,43 @@ def test_no_staleness_or_hashing_imports_or_markers(
     text = _text(_ok("query", "files", "src/a.py", "-c")).lower()
     assert "stale" not in text
     assert "hash" not in text
+
+
+def test_ancestor_directory_rules_match_without_sibling_leak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``query files`` matches ancestor directory rules without sibling leaks."""
+    _init(tmp_path, monkeypatch)
+    _write(tmp_path, "src/auth/login.py")
+    _write(tmp_path, "src/auth_legacy.py")
+    _add_constraint("src/auth", description="Auth dir rule")
+    _add_constraint("src/auth/", description="Auth slash rule")
+    _add_decision("src/auth", title="Auth Dir Decision")
+
+    text = _text(_ok("query", "files", "src/auth/login.py", "src/auth_legacy.py", "-c"))
+
+    assert _summary_counts(text) == (2, 1)
+    auth_lines = [line for line in text.splitlines() if "Auth dir rule" in line]
+    auth_slash_lines = [line for line in text.splitlines() if "Auth slash rule" in line]
+    decision_lines = [line for line in text.splitlines() if "Auth Dir Decision" in line]
+    assert len(auth_lines) == 1
+    assert auth_lines[0].endswith("(matched: src/auth/login.py)")
+    assert len(auth_slash_lines) == 1
+    assert auth_slash_lines[0].endswith("(matched: src/auth/login.py)")
+    assert len(decision_lines) == 1
+    assert decision_lines[0].endswith("(matched: src/auth/login.py)")
+    assert _unmatched_lines(text) == ["- src/auth_legacy.py"]
+
+
+def test_multi_ancestor_rule_rendered_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A constraint bound to multiple ancestors renders once for a nested file."""
+    _init(tmp_path, monkeypatch)
+    _write(tmp_path, "src/auth/login.py")
+    _add_constraint("src", "src/auth", description="Multi ancestor rule")
+
+    text = _text(_ok("query", "files", "src/auth/login.py", "-c"))
+
+    assert _summary_counts(text) == (1, 0)
+    lines = [line for line in text.splitlines() if "Multi ancestor rule" in line]
+    assert len(lines) == 1
+    assert lines[0].endswith("(matched: src/auth/login.py)")

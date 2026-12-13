@@ -466,11 +466,13 @@ def test_enforcement_template_names_diff_time_check() -> None:
 
     assert "mementic check --base" in template
     assert "does not verify" in template
-    assert re.findall(r"(?m)^(\d+)\.", template) == ["1", "2", "3", "4"]
-    step3 = template.index("3. **Validate.**")
-    step4 = template.index("4. **Record inline.**")
+    assert re.findall(r"(?m)^(\d+)\.", template) == ["1", "2", "3"]
+    step2 = template.index("2. **Validate & check.**")
+    step3 = template.index("3. **Record inline.**")
     check_sentence = template.index("mementic check --base")
-    assert step3 < check_sentence < step4
+    does_not_verify = template.index("does not verify")
+    assert step2 < check_sentence < step3
+    assert step2 < does_not_verify < step3
 
 
 def test_check_base_lists_rules_for_committed_change(

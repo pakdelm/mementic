@@ -1266,3 +1266,30 @@ def test_query_direct_porter_stemming_and_empty_unrelated(project_dir: Path) -> 
     # Hidden aliases remain functional.
     assert "redis-caching-layer" in _text(_ok("query", "keywords", "caching", "-c"))
     assert "redis-caching-layer" in _text(_ok("query", "search", "caching"))
+
+
+def test_add_pathless_constraint_and_query_roundtrip(
+    project_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pathless constraint added via CLI survives past grace window and renders without bound:."""
+    api_file = project_dir / "src" / "api.py"
+    api_file.parent.mkdir(parents=True, exist_ok=True)
+    api_file.write_text("# api\n", encoding="utf-8")
+
+    with monkeypatch.context() as mp:
+        mp.setattr("mementic.entries.utc_now", lambda: "2020-01-01T00:00:00+00:00")
+        add_res = _ok("add", "constraint", "All handlers must be stateless")
+        _ok("add", "constraint", "Handlers must validate request payloads", "-e", "src/api.py")
+
+    assert "added constraint all-handlers-must-be-stateless" in _text(add_res).lower()
+
+    stored_pathless = _constraint("all-handlers-must-be-stateless")
+    assert stored_pathless is not None
+    assert stored_pathless.paths == []
+
+    output = _text(_ok("query", "-c", "handlers"))
+    lines = output.splitlines()
+    pathless_line = next(line for line in lines if "all-handlers-must-be-stateless" in line)
+    bound_line = next(line for line in lines if "handlers-must-validate-request-payloads" in line)
+    assert "bound:" not in pathless_line
+    assert "bound: src/api.py" in bound_line
