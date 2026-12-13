@@ -23,9 +23,7 @@ from mementic.context.ranking import (
 from mementic.context.render import (
     DEFAULT_EVOLUTION_MAX_TOKENS,
     format_constraint_line,
-    format_context_pack_json,
     format_evolution,
-    format_file_history_json,
     format_merged_history,
 )
 from mementic.context.search import (
@@ -59,9 +57,7 @@ __all__ = [
     "build_context_pack",
     "document_frequencies",
     "format_constraint_line",
-    "format_context_pack_json",
     "format_evolution",
-    "format_file_history_json",
     "format_merged_history",
     "idf_weights",
     "keyword_idf_score",
