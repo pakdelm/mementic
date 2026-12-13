@@ -5,9 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
-from typing import Any
 
 from mementic.context.ranking import (
     rank_and_truncate,
@@ -16,6 +14,8 @@ from mementic.context.ranking import (
 from mementic.context.search import search_entries
 from mementic.models import Constraint, Decision
 from mementic.text import MAX_ENTITY_LIST_CHARS, truncate_entity_list
+
+PathExists = Callable[[str], bool]
 
 CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS: int = 500
 CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS: int = 500
@@ -47,62 +47,57 @@ def split_pack_budget(total: int | None) -> tuple[int, int]:
     return (constraint_tokens, total - constraint_tokens)
 
 
-def _resolve_path_exists(
-    path_exists: Callable[[str], bool] | None,
-    base_dir: str | Path | None,
-) -> Callable[[str], bool] | None:
-    """Resolve a path-liveness predicate without implicitly probing process CWD."""
-    if path_exists is not None:
-        return path_exists
-    if base_dir is not None:
-        base = Path(base_dir)
+def _path_checker(base_dir: str | Path) -> PathExists:
+    """Return a path-liveness predicate anchored at ``base_dir``."""
+    base = Path(base_dir)
 
-        def exists(path: str) -> bool:
-            return (base / path).exists()
+    def exists(path: str) -> bool:
+        return (base / path).exists()
 
-        return exists
-    return None
+    return exists
+
+
+def _select_visible_paths(paths: list[str], max_chars: int) -> tuple[list[str], bool]:
+    """Select the prefix of ``paths`` fitting within ``max_chars`` when joined."""
+    visible: list[str] = []
+    used = 0
+    for index, path in enumerate(paths):
+        added = len(path) if index == 0 else len(path) + 2
+        if used + added > max_chars:
+            return visible, True
+        visible.append(path)
+        used += added
+    return visible, False
+
+
+def _annotate_path(path: str, path_exists: PathExists) -> str:
+    """Append the missing marker to ``path`` when ``path_exists(path)`` is false."""
+    return f"{path}{_MISSING_SUFFIX}" if not path_exists(path) else path
 
 
 def _format_bound_paths(
     paths: list[str],
     *,
-    path_exists: Callable[[str], bool] | None = None,
+    path_exists: PathExists | None = None,
     max_chars: int = MAX_ENTITY_LIST_CHARS,
 ) -> str:
     """Select visible paths up to ``max_chars`` first, then mark absent ones."""
-    if path_exists is None:
-        return truncate_entity_list(paths, max_chars=max_chars)
     if not paths:
         return ""
-    joined = ", ".join(paths)
-    if len(joined) <= max_chars:
-        return ", ".join(
-            f"{path}{_MISSING_SUFFIX}" if not path_exists(path) else path for path in paths
-        )
-    cut = joined.rfind(", ", 0, max_chars)
-    if cut == -1:
-        prefix = f"{joined[:max_chars]}..."
-        return f"{prefix}{_MISSING_SUFFIX}" if not path_exists(paths[0]) else prefix
-
-    visible: list[str] = []
-    pos = 0
-    for path in paths:
-        next_pos = pos + len(path)
-        if next_pos > cut:
-            break
-        visible.append(path)
-        pos = next_pos + 2
+    if path_exists is None:
+        return truncate_entity_list(paths, max_chars=max_chars)
+    visible, truncated = _select_visible_paths(paths, max_chars)
     if not visible:
-        return f"{joined[:cut]}..."
-    annotated = [f"{path}{_MISSING_SUFFIX}" if not path_exists(path) else path for path in visible]
-    return f"{', '.join(annotated)}..."
+        prefix = f"{paths[0][:max_chars]}..."
+        return f"{prefix}{_MISSING_SUFFIX}" if not path_exists(paths[0]) else prefix
+    rendered = ", ".join(_annotate_path(path, path_exists) for path in visible)
+    return f"{rendered}..." if truncated else rendered
 
 
 def _compact_constraint_line(
     constraint: Constraint,
     *,
-    path_exists: Callable[[str], bool] | None = None,
+    path_exists: PathExists | None = None,
 ) -> str:
     """Format a constraint as a compact single-line marker."""
     bound_suffix = ""
@@ -115,7 +110,7 @@ def _compact_constraint_line(
 def _compact_decision_line(
     decision: Decision,
     *,
-    path_exists: Callable[[str], bool] | None = None,
+    path_exists: PathExists | None = None,
 ) -> str:
     """Format a decision as a compact single-line marker."""
     affects_suffix = ""
@@ -153,8 +148,7 @@ def _render_keyword_section(
     heading: str,
     total_in: int,
     matched: int,
-    selected: Sequence[Any],
-    line_formatter: Callable[[Any], str],
+    rendered_lines: Sequence[str],
     noun: str,
 ) -> list[str]:
     """Render one keyword-path section with honest accounting markers."""
@@ -165,13 +159,12 @@ def _render_keyword_section(
         else:
             lines.append(f"_0 of {total_in} {noun} matched your keywords._")
         return lines
-    if not selected:
+    if not rendered_lines:
         lines.append(f"+{matched} more below threshold - {_TRUNCATION_HINT}")
         return lines
-    for item in selected:
-        lines.append(line_formatter(item))
-    if len(selected) < matched:
-        lines.append(f"+{matched - len(selected)} more below threshold - {_TRUNCATION_HINT}")
+    lines.extend(rendered_lines)
+    if len(rendered_lines) < matched:
+        lines.append(f"+{matched - len(rendered_lines)} more below threshold - {_TRUNCATION_HINT}")
     return lines
 
 
@@ -181,7 +174,7 @@ def _render_recency_fallback(
     max_constraint_tokens: int,
     max_decision_tokens: int,
     *,
-    path_exists: Callable[[str], bool] | None = None,
+    path_exists: PathExists | None = None,
 ) -> ContextPackResult:
     """Render the no-keywords pack: recency ranking with budget caps."""
     stats = ContextPackStats()
@@ -249,7 +242,7 @@ def build_context_pack(
     max_decision_tokens: int,
     *,
     keywords: list[str] | None = None,
-    path_exists: Callable[[str], bool] | None = None,
+    path_exists: PathExists | None = None,
     base_dir: str | Path | None = None,
 ) -> ContextPackResult:
     """Build the context pack body plus shown/matched statistics.
@@ -259,7 +252,11 @@ def build_context_pack(
     paths are suffixed with `` (missing)``.
     """
     stats = ContextPackStats()
-    exists = _resolve_path_exists(path_exists, base_dir)
+    exists = (
+        path_exists
+        if path_exists is not None
+        else (_path_checker(base_dir) if base_dir is not None else None)
+    )
 
     if keywords:
         search_result = search_entries(decisions, constraints, keywords)
@@ -299,8 +296,7 @@ def build_context_pack(
                 "### Constraints (MUST follow)",
                 len(constraints),
                 stats.matched_constraints,
-                selected_c,
-                partial(_compact_constraint_line, path_exists=exists),
+                [_compact_constraint_line(c, path_exists=exists) for c in selected_c],
                 "constraints",
             )
         )
@@ -309,8 +305,7 @@ def build_context_pack(
                 "### Relevant Decisions",
                 len(decisions),
                 stats.matched_decisions,
-                selected_d,
-                partial(_compact_decision_line, path_exists=exists),
+                [_compact_decision_line(d, path_exists=exists) for d in selected_d],
                 "decisions",
             )
         )
