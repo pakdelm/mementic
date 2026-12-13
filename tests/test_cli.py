@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections.abc import Generator
 from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from typer.testing import CliRunner
 
 from mementic.cli import app
 from mementic.cli.views import format_successor_cell
+from mementic.context import DEAD_PATH_GRACE_HOURS
 from mementic.paths import ProjectPaths
 from mementic.store import MementicStore
 
@@ -1208,6 +1210,99 @@ class TestAddConstraintAutoResolve:
         output = _strip_ansi(result.stdout + result.stderr)
         assert "Added constraint no-raw-sql-in-handlers" in output
         assert "active" not in output.lower()
+
+    def test_pathless_constraint_accepted_without_entity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A constraint added with zero -e options succeeds with empty paths."""
+        monkeypatch.chdir(tmp_path)
+
+        store = _make_store()
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(
+                app,
+                ["add", "constraint", "All handlers must be stateless"],
+            )
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        c = store.get_constraint("all-handlers-must-be-stateless")
+        assert c is not None
+        assert c.paths == []
+        assert store.stats()["paths"] == 0
+
+    def test_constraint_with_file_and_dir_entities_unchanged(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Multiple -e options (files and directories) store all canonical paths."""
+        monkeypatch.chdir(tmp_path)
+
+        store = _make_store()
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(
+                app,
+                [
+                    "add",
+                    "constraint",
+                    "Handlers must validate input",
+                    "-e",
+                    "src/api.py",
+                    "-e",
+                    "src/services",
+                ],
+            )
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        c = store.get_constraint("handlers-must-validate-input")
+        assert c is not None
+        assert c.paths == ["src/api.py", "src/services"]
+
+    def test_query_retrieves_pathless_and_path_bound_constraints(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """query -c keeps pathless constraints past the grace window alongside live bound ones."""
+        monkeypatch.chdir(tmp_path)
+        live_file = tmp_path / "src" / "api.py"
+        live_file.parent.mkdir(parents=True, exist_ok=True)
+        live_file.write_text("# api\n", encoding="utf-8")
+
+        old_stamp = (datetime.now(UTC) - timedelta(hours=DEAD_PATH_GRACE_HOURS + 5)).isoformat()
+        store = _make_store()
+        _seed_constraint(
+            store,
+            "old-pathless-handlers",
+            description="Old pathless handlers rule",
+            created_at=old_stamp,
+            paths=[],
+        )
+        _seed_constraint(
+            store,
+            "live-bound-handlers",
+            description="Live bound handlers rule",
+            created_at=old_stamp,
+            paths=["src/api.py"],
+        )
+        _seed_constraint(
+            store,
+            "dead-bound-handlers",
+            description="Dead bound handlers rule",
+            created_at=old_stamp,
+            paths=["src/deleted.py"],
+        )
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            add_res = runner.invoke(
+                app,
+                ["add", "constraint", "Fresh pathless handlers rule"],
+            )
+            query_res = runner.invoke(app, ["query", "-c", "handlers"])
+
+        assert add_res.exit_code == 0, f"stderr: {add_res.stderr}"
+        assert query_res.exit_code == 0, f"stderr: {query_res.stderr}"
+        output = _strip_ansi(query_res.stdout)
+        assert "old-pathless-handlers" in output
+        assert "fresh-pathless-handlers-rule" in output
+        assert "live-bound-handlers" in output
+        assert "dead-bound-handlers" not in output
 
 
 class TestInitStub:

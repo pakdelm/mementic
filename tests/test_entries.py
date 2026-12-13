@@ -160,6 +160,16 @@ def test_add_constraint_rejects_empty_slug(store: MementicStore) -> None:
         EntryWriter(store).add_constraint(description="!!!", paths=["src/a.py"])
 
 
+def test_add_constraint_defaults_to_no_paths(store: MementicStore) -> None:
+    result = EntryWriter(store).add_constraint(description="All handlers must be stateless")
+
+    assert result.outcome is AddOutcome.CREATED
+    stored = store.get_constraint(result.entry_id)
+    assert stored is not None
+    assert stored.paths == []
+    assert store.stats()["paths"] == 0
+
+
 def test_add_decision_rejects_existing_constraint_slug(store: MementicStore) -> None:
     store.add_constraint(
         entry_id="shared-id",

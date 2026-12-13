@@ -45,8 +45,8 @@ def decision(
 @add_app.command()
 def constraint(
     description: str = typer.Argument(..., help="Constraint description"),
-    entities: list[str] = typer.Option(
-        ..., "--entity", "-e", help="Bound entity paths (repeatable, required)"
+    entities: list[str] | None = typer.Option(
+        None, "--entity", "-e", help="Bound file or directory paths (repeatable, optional)"
     ),
     decision_id: str | None = typer.Option(
         None, "--decision-id", "-d", help="Enforcing decision ID"
@@ -66,7 +66,7 @@ def constraint(
         try:
             result = EntryWriter(store).add_constraint(
                 description=description,
-                paths=[paths.canonical_entity_path(p) for p in entities],
+                paths=[paths.canonical_entity_path(p) for p in (entities or [])],
                 enforced_by=decision_id or "",
                 rule_id=rule_id,
             )

@@ -164,7 +164,7 @@ class EntryWriter:
         self,
         *,
         description: str,
-        paths: Sequence[str],
+        paths: Sequence[str] = (),
         enforced_by: str = "",
         rule_id: str | None = None,
     ) -> AddResult:
@@ -172,7 +172,7 @@ class EntryWriter:
 
         Args:
             description: Constraint text; its slug becomes the entry ID.
-            paths: Bound file paths.
+            paths: Optional bound file or directory paths.
             enforced_by: Optional enforcing decision ID.
             rule_id: Optional explicit rule ID.
 
