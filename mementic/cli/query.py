@@ -33,6 +33,11 @@ _STOP_WORDS_HINT = (
     "No searchable terms left after removing common stop words. Try specific topic keywords."
 )
 
+_COL_ID: str = "ID"
+_COL_TITLE: str = "Title"
+_COL_DESCRIPTION: str = "Description"
+_COL_MATCH: str = "Match"
+
 
 class _DefaultQueryContext(typer.Context):
     """Context for the hidden default query command that hides ``_query`` from paths."""
@@ -192,12 +197,12 @@ def _run_human_search(terms: list[str], *, show_snippets: bool) -> None:
             show_edge=False,
             padding=(0, 1),
         )
-        decisions_table.add_column("ID", style=COLOR_ID)
-        decisions_table.add_column("Title")
+        decisions_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
+        decisions_table.add_column(_COL_TITLE, overflow="fold")
         if show_snippets:
-            decisions_table.add_column("Match", style=COLOR_DIM)
+            decisions_table.add_column(_COL_MATCH, style=COLOR_DIM, overflow="fold")
         if decision_successors:
-            decisions_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN)
+            decisions_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN, overflow="fold")
         for decision_match in search_result.decisions:
             decision = decision_match.entry
             row = [escape(decision.id), escape(decision.title)]
@@ -220,12 +225,12 @@ def _run_human_search(terms: list[str], *, show_snippets: bool) -> None:
             show_edge=False,
             padding=(0, 1),
         )
-        constraints_table.add_column("ID", style=COLOR_ID)
-        constraints_table.add_column("Description")
+        constraints_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
+        constraints_table.add_column(_COL_DESCRIPTION, overflow="fold")
         if show_snippets:
-            constraints_table.add_column("Match", style=COLOR_DIM)
+            constraints_table.add_column(_COL_MATCH, style=COLOR_DIM, overflow="fold")
         if constraint_successors:
-            constraints_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN)
+            constraints_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN, overflow="fold")
         for constraint_match in search_result.constraints:
             constraint = constraint_match.entry
             row = [escape(constraint.id), escape(constraint.description)]

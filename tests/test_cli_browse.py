@@ -459,6 +459,91 @@ def test_rich_tables_fold_rather_than_ellipsize_on_narrow_terminal(
     assert id_only == long_dec
 
 
+def test_query_search_never_ellipsizes_slugs_or_columns_on_narrow_terminal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Human mementic query folds long IDs, titles, descriptions, snippets, and successors."""
+    monkeypatch.setattr("mementic.console.console._width", 80)
+    db_path = _init_project(tmp_path, monkeypatch)
+    dec_id = "dec-query-fold-slug-exactly-forty-chars1"
+    dec_succ_id = "dec-succ-fold-slug-exactly-forty-chars02"
+    con_id = "con-query-fold-slug-exactly-forty-chars3"
+    con_succ_id = "con-succ-fold-slug-exactly-forty-chars04"
+    dec_title = "DecisionTitleTokenForFoldCheck"
+    dec_rationale = "queryfoldtoken decision rationale payload"
+    con_desc = "queryfoldtoken constraint description payload"
+    dec_succ_title = "DecSuccessorLabel"
+    con_succ_title = "ConSuccessorLabel"
+
+    with MementicStore(db_path=db_path) as store:
+        store.add_decision(
+            entry_id=dec_id,
+            title=dec_title,
+            rationale=dec_rationale,
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+        store.add_decision(
+            entry_id=dec_succ_id,
+            title=dec_succ_title,
+            rationale="Successor rationale",
+            created_at="2026-01-01T01:00:00+00:00",
+        )
+        store.deprecate("decision", dec_id, replaced_by=dec_succ_id, reason="superseded")
+        store.add_constraint(
+            entry_id=con_id,
+            description=con_desc,
+            created_at="2026-01-01T02:00:00+00:00",
+        )
+        store.add_decision(
+            entry_id=con_succ_id,
+            title=con_succ_title,
+            rationale="Constraint successor rationale",
+            created_at="2026-01-01T03:00:00+00:00",
+        )
+        store.deprecate("constraint", con_id, replaced_by=con_succ_id, reason="superseded")
+
+    result = runner.invoke(app, ["query", "queryfoldtoken"], env={"COLUMNS": "80"})
+    assert result.exit_code == 0, _text(result)
+    output = _text(result)
+
+    assert "…" not in output
+    assert "..." not in output
+
+    lines = output.splitlines()
+
+    def _extract_columns(section_heading: str, headers: tuple[str, ...]) -> list[str]:
+        start = next(i for i, line in enumerate(lines) if section_heading in line)
+        header_line = lines[start + 1]
+        starts = [header_line.index(name) for name in headers]
+        ends = [*starts[1:], header_line.rindex("│")]
+        body_lines: list[str] = []
+        for line in lines[start + 3 :]:
+            if not line.startswith("│") or not line.strip("│ "):
+                break
+            body_lines.append(line)
+        return [
+            " ".join(
+                line[col_start:col_end].strip()
+                for line in body_lines
+                if line[col_start:col_end].strip()
+            )
+            for col_start, col_end in zip(starts, ends, strict=True)
+        ]
+
+    dec_cols = _extract_columns("Decisions (1)", ("ID", "Title", "Match", "Superseded By"))
+    assert re.sub(r"\s+", "", dec_cols[0]) == dec_id
+    assert re.sub(r"\s+", "", dec_cols[1]) == dec_title
+    assert dec_cols[2] == dec_rationale
+    assert re.sub(r"\s+", "", dec_cols[3]) == f"{dec_succ_id}({dec_succ_title})"
+
+    con_cols = _extract_columns("Constraints (1)", ("ID", "Description", "Match", "Superseded By"))
+    assert re.sub(r"\s+", "", con_cols[0]) == con_id
+    assert con_cols[1] == con_desc
+    assert con_cols[2] == con_desc
+    assert re.sub(r"\s+", "", con_cols[3]) == f"{con_succ_id}({con_succ_title})"
+
+
 def test_list_decisions_accepted_preserves_status_flag_in_footer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
