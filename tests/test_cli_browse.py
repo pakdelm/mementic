@@ -787,15 +787,42 @@ def test_browse_rejects_negative_paging_options(
         ("list", "constraints", "--help"),
         ("list", "entities", "--help"),
         ("history", "--help"),
+        ("log", "--help"),
     ],
 )
 def test_browse_help_documents_paging_and_compact_flags(
     help_args: tuple[str, ...],
 ) -> None:
-    """--help on list subcommands and history documents --n, --offset, and -c/--compact."""
+    """--help on browsing commands documents -n/--n (0 for all), --offset, and -c/--compact."""
     output = _text(_ok(*help_args))
+    normalized = re.sub(r"[│\s]+", " ", output)
 
+    assert "-n" in output
     assert "--n" in output
+    assert "0 for all" in normalized
     assert "--offset" in output
     assert "--compact" in output
     assert "-c" in output
+
+
+@pytest.mark.parametrize(
+    ("help_args", "expected_flags", "min_prefix_mentions"),
+    [
+        (("deprecate", "--help"), ("--replaced-by",), 2),
+        (("add", "constraint", "--help"), ("--decision-id",), 1),
+        (("history", "--help"), (), 1),
+    ],
+)
+def test_help_documents_unique_slug_prefix_resolution(
+    help_args: tuple[str, ...],
+    expected_flags: tuple[str, ...],
+    min_prefix_mentions: int,
+) -> None:
+    """--help on deprecate, add constraint, and history documents unique slug-prefix resolution."""
+    output = _text(_ok(*help_args))
+    normalized = re.sub(r"[│\s]+", " ", output)
+
+    for flag in expected_flags:
+        assert flag in normalized
+    assert normalized.count("unique prefix") >= min_prefix_mentions
+    assert normalized.count("min 3 chars") >= min_prefix_mentions

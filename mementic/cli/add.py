@@ -50,7 +50,10 @@ def constraint(
         None, "--entity", "-e", help="Bound file or directory paths (repeatable, optional)"
     ),
     decision_id: str | None = typer.Option(
-        None, "--decision-id", "-d", help="Enforcing decision ID"
+        None,
+        "--decision-id",
+        "-d",
+        help="Enforcing decision ID (exact slug or unique prefix, min 3 chars)",
     ),
     rule_id: str | None = typer.Option(
         None, "--id", help="Explicit rule ID (auto-generated if omitted)"

@@ -546,7 +546,11 @@ def _render_history_chain_rich(
 
 def history(
     entry_id: str | None = typer.Argument(
-        None, help="Decision or constraint ID to trace (omit for recent records)"
+        None,
+        help=(
+            "Decision or constraint ID to trace "
+            "(exact slug or unique prefix, min 3 chars; omit for recent records)"
+        ),
     ),
     n: int = typer.Option(
         context.DEFAULT_PAGE_SIZE,

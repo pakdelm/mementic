@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spec 47: `deprecate --replaced-by` links retired rules to their successors in history and query search.
 - Spec 48: `mementic query files <path...> [-c/--compact] [--max-tokens N]` returns one merged pack of live constraints and decisions in a single store open, and the enforcement contract standardizes on `-c` with a single-batch exploration allowance.
 - Spec 51: unified `mementic query [-c/--compact] [--json] <topic or question>` command powered by transient SQLite FTS5 BM25 search with Porter stemming and column weights, replacing `query keywords` and `query search` (kept as hidden aliases).
+- Spec 55: consistent `-n`/`--n` (`0` = all) and `--offset` paging with next-page footers, pipeable `-c`/`--compact` TSV output across `list`, `history`, and `log`, and case-insensitive unique slug-prefix resolution (minimum 3 characters) for `deprecate`, `--replaced-by`, `history`, and `add constraint --decision-id`.
 
 ### Changed
 
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an error naming the owning graph and the command to run.
 - Spec 51: context packs rank results via FTS5 BM25 without the 3-item per-section floor, filtering weak hits via a 0.25 relative BM25 score cutoff, include decision titles in pack output, and the enforcement template, `AGENTS.md`, and `README.md` standardize on `mementic query -c <topic or question>`.
 - Spec 50: constraints are now pathless (repo-wide) by default (matching decisions) with optional file or directory `--entity` scopes, `mementic query file` and `query files` unify ancestor-directory matching with `mementic check`, and `enforcement.md`, `AGENTS.md`, and `README.md` drop the mandatory `query file` gate in favor of a 3-step workflow while keeping `query file`/`query files` as optional commands.
+- Spec 55: `list`, `history`, and `log` no longer ellipsize slugs or successor IDs in Rich tables, and ambiguous slug prefixes exit 1 with matching candidates before opening a write transaction.
 
 ### Deprecated
 

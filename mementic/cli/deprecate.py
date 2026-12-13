@@ -20,12 +20,18 @@ from mementic.refs import AmbiguousRefError
 
 
 def deprecate(
-    ids: list[str] = typer.Argument(..., help="Decision or constraint IDs to deprecate"),
+    ids: list[str] = typer.Argument(
+        ...,
+        help="Decision or constraint IDs to deprecate (exact slug or unique prefix, min 3 chars)",
+    ),
     reason: str = typer.Option("", "--reason", "-r", help="Reason for deprecation"),
     replaced_by: str | None = typer.Option(
         None,
         "--replaced-by",
-        help="ID of the live entry that replaces each deprecated entry",
+        help=(
+            "ID of the live entry that replaces each deprecated entry "
+            "(exact slug or unique prefix, min 3 chars)"
+        ),
     ),
 ) -> None:
     """Mark one or more decisions or constraints as deprecated.
