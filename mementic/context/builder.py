@@ -6,6 +6,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -16,13 +17,14 @@ from mementic.context.ranking import (
 from mementic.context.search import search_entries
 from mementic.models import Constraint, Decision
 from mementic.schema import utc_now
-from mementic.text import truncate_entity_list
+from mementic.text import MAX_ENTITY_LIST_CHARS, truncate_entity_list
 
 CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS: int = 500
 CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS: int = 500
 
 DEAD_PATH_GRACE_HOURS: int = 24
 
+_MISSING_SUFFIX: str = " (missing)"
 _TRUNCATION_HINT: str = "refine keywords or raise --max-tokens"
 _ALL_STOP_WORDS_HINT: str = (
     "_No searchable terms left after removing common stop words. Try specific topic keywords._"
@@ -51,20 +53,80 @@ def split_pack_budget(total: int | None) -> tuple[int, int]:
     return (constraint_tokens, total - constraint_tokens)
 
 
-def _compact_constraint_line(constraint: Constraint) -> str:
+def _resolve_path_exists(
+    path_exists: Callable[[str], bool] | None,
+    base_dir: str | Path | None,
+) -> Callable[[str], bool] | None:
+    """Resolve a path-liveness predicate without implicitly probing process CWD."""
+    if path_exists is not None:
+        return path_exists
+    if base_dir is not None:
+        base = Path(base_dir)
+
+        def exists(path: str) -> bool:
+            return (base / path).exists()
+
+        return exists
+    return None
+
+
+def _format_bound_paths(
+    paths: list[str],
+    *,
+    path_exists: Callable[[str], bool] | None = None,
+    max_chars: int = MAX_ENTITY_LIST_CHARS,
+) -> str:
+    """Select visible paths up to ``max_chars`` first, then mark absent ones."""
+    if path_exists is None:
+        return truncate_entity_list(paths, max_chars=max_chars)
+    if not paths:
+        return ""
+    joined = ", ".join(paths)
+    if len(joined) <= max_chars:
+        return ", ".join(
+            f"{path}{_MISSING_SUFFIX}" if not path_exists(path) else path for path in paths
+        )
+    cut = joined.rfind(", ", 0, max_chars)
+    if cut == -1:
+        prefix = f"{joined[:max_chars]}..."
+        return f"{prefix}{_MISSING_SUFFIX}" if not path_exists(paths[0]) else prefix
+
+    visible: list[str] = []
+    pos = 0
+    for path in paths:
+        next_pos = pos + len(path)
+        if next_pos > cut:
+            break
+        visible.append(path)
+        pos = next_pos + 2
+    if not visible:
+        return f"{joined[:cut]}..."
+    annotated = [f"{path}{_MISSING_SUFFIX}" if not path_exists(path) else path for path in visible]
+    return f"{', '.join(annotated)}..."
+
+
+def _compact_constraint_line(
+    constraint: Constraint,
+    *,
+    path_exists: Callable[[str], bool] | None = None,
+) -> str:
     """Format a constraint as a compact single-line marker."""
     bound_suffix = ""
     if constraint.paths:
-        entities = truncate_entity_list(constraint.paths)
+        entities = _format_bound_paths(constraint.paths, path_exists=path_exists)
         bound_suffix = f", bound: {entities}"
     return f"- {constraint.description} (#{constraint.id}{bound_suffix})"
 
 
-def _compact_decision_line(decision: Decision) -> str:
+def _compact_decision_line(
+    decision: Decision,
+    *,
+    path_exists: Callable[[str], bool] | None = None,
+) -> str:
     """Format a decision as a compact single-line marker."""
     affects_suffix = ""
     if decision.paths:
-        entities = truncate_entity_list(decision.paths)
+        entities = _format_bound_paths(decision.paths, path_exists=path_exists)
         affects_suffix = f", affects: {entities}"
     if decision.title.strip():
         return f"- {decision.title}: {decision.rationale} (#{decision.id}{affects_suffix})"
@@ -185,6 +247,8 @@ def _render_recency_fallback(
     constraints: list[Constraint],
     max_constraint_tokens: int,
     max_decision_tokens: int,
+    *,
+    path_exists: Callable[[str], bool] | None = None,
 ) -> ContextPackResult:
     """Render the no-keywords pack: recency ranking with budget caps."""
     stats = ContextPackStats()
@@ -218,7 +282,7 @@ def _render_recency_fallback(
             lines.append(f"_... and {len(constraints)} constraints omitted (token budget)._")
     else:
         for constraint in selected_c:
-            lines.append(_compact_constraint_line(constraint))
+            lines.append(_compact_constraint_line(constraint, path_exists=path_exists))
         if shown_c < len(constraints):
             omitted = len(constraints) - shown_c
             lines.append(f"... and {omitted} more constraints omitted (token budget).")
@@ -232,7 +296,7 @@ def _render_recency_fallback(
             lines.append(f"_... and {len(decisions)} decisions omitted (token budget)._")
     else:
         for decision in selected_d:
-            lines.append(_compact_decision_line(decision))
+            lines.append(_compact_decision_line(decision, path_exists=path_exists))
         if shown_d < len(decisions):
             omitted = len(decisions) - shown_d
             lines.append(f"... and {omitted} more decisions omitted (token budget).")
@@ -261,6 +325,7 @@ def build_context_pack(
     fallback renders the caller's live set unchanged.
     """
     stats = ContextPackStats()
+    exists = _resolve_path_exists(path_exists, base_dir)
 
     if keywords:
         live_constraints = drop_dead_path_entries(
@@ -308,7 +373,7 @@ def build_context_pack(
                 len(constraints),
                 stats.matched_constraints,
                 selected_c,
-                _compact_constraint_line,
+                partial(_compact_constraint_line, path_exists=exists),
                 "constraints",
             )
         )
@@ -318,7 +383,7 @@ def build_context_pack(
                 len(decisions),
                 stats.matched_decisions,
                 selected_d,
-                _compact_decision_line,
+                partial(_compact_decision_line, path_exists=exists),
                 "decisions",
             )
         )
@@ -332,5 +397,9 @@ def build_context_pack(
         )
 
     return _render_recency_fallback(
-        decisions, constraints, max_constraint_tokens, max_decision_tokens
+        decisions,
+        constraints,
+        max_constraint_tokens,
+        max_decision_tokens,
+        path_exists=exists,
     )

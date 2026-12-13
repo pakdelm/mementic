@@ -31,9 +31,11 @@ from mementic.context import (
 from mementic.context.builder import (
     _compact_constraint_line,
     _compact_decision_line,
+    _format_bound_paths,
 )
 from mementic.context.render import _compact_evolution_line
 from mementic.models import Constraint, Decision
+from mementic.paths import ProjectPaths
 from mementic.schema import utc_now
 from mementic.text import estimate_tokens, slugify, truncate_entity_list
 
@@ -1706,3 +1708,256 @@ class TestTruncateFloorAndBackfill:
         assert stats.shown_constraints == 4
         # Truncation marker K must equal matched - shown (Spec 30 review d).
         assert "+1 more below threshold" in str(result.text)
+
+
+class TestMissingPathAnnotation:
+    @pytest.mark.parametrize(
+        ("paths", "max_chars"),
+        [
+            ([], 80),
+            (["src/a.py", "src/b.py"], 80),
+            (["src/very/deep/module/path_one.py", "src/very/deep/module/path_two.py"], 40),
+            (["src/" + "a" * 100 + ".py"], 30),
+        ],
+    )
+    def test_format_bound_paths_none_predicate_matches_truncate_entity_list(
+        self,
+        paths: list[str],
+        max_chars: int,
+    ) -> None:
+        assert _format_bound_paths(
+            paths,
+            path_exists=None,
+            max_chars=max_chars,
+        ) == truncate_entity_list(paths, max_chars=max_chars)
+
+    def test_format_bound_paths_annotates_only_missing_paths(self) -> None:
+        result = _format_bound_paths(
+            ["src/api.py", "src/old.py"],
+            path_exists=lambda p: p == "src/api.py",
+        )
+        assert result == "src/api.py, src/old.py (missing)"
+
+    def test_format_bound_paths_all_existing_renders_unchanged(self) -> None:
+        result = _format_bound_paths(
+            ["src/api.py", "src/auth.py"],
+            path_exists=lambda _p: True,
+        )
+        assert result == "src/api.py, src/auth.py"
+
+    def test_format_bound_paths_truncated_slice_probes_only_displayed_paths(self) -> None:
+        probed: list[str] = []
+
+        def probe(path: str) -> bool:
+            probed.append(path)
+            return path == "src/api.py"
+
+        paths = [
+            "src/api.py",
+            "src/old.py",
+            "src/hidden_never_probed_because_truncated.py",
+        ]
+        result = _format_bound_paths(paths, path_exists=probe, max_chars=30)
+        assert probed == ["src/api.py", "src/old.py"]
+        assert result == "src/api.py, src/old.py (missing)..."
+
+    @pytest.mark.parametrize(
+        ("exists", "expected_suffix"),
+        [
+            (False, "... (missing)"),
+            (True, "..."),
+        ],
+    )
+    def test_format_bound_paths_single_overlong_missing_path(
+        self,
+        exists: bool,
+        expected_suffix: str,
+    ) -> None:
+        probed: list[str] = []
+        long_path = "src/" + "a" * 100 + ".py"
+
+        def probe(path: str) -> bool:
+            probed.append(path)
+            return exists
+
+        result = _format_bound_paths([long_path], path_exists=probe, max_chars=20)
+        assert probed == [long_path]
+        assert result == f"{long_path[:20]}{expected_suffix}"
+
+    def test_compact_constraint_line_marks_missing_bound_paths(self) -> None:
+        c_obj = make_constraint(
+            id="c-1",
+            description="Validate tokens",
+            paths=["src/api.py", "src/old.py"],
+        )
+        line = _compact_constraint_line(c_obj, path_exists=lambda p: p == "src/api.py")
+        assert line == "- Validate tokens (#c-1, bound: src/api.py, src/old.py (missing))"
+
+    def test_compact_constraint_line_pathless_unchanged(self) -> None:
+        c_obj = make_constraint(id="c-1", description="Validate tokens", paths=[])
+        assert _compact_constraint_line(c_obj, path_exists=lambda _p: False) == (
+            "- Validate tokens (#c-1)"
+        )
+
+    def test_compact_decision_line_marks_missing_affected_paths(self) -> None:
+        d_obj = make_decision(
+            id="d-1",
+            title="Use JWT",
+            rationale="Stateless auth",
+            paths=["src/auth.py"],
+        )
+        line = _compact_decision_line(d_obj, path_exists=lambda _p: False)
+        assert line == "- Use JWT: Stateless auth (#d-1, affects: src/auth.py (missing))"
+
+    def test_compact_decision_line_pathless_unchanged(self) -> None:
+        d_obj = make_decision(id="d-1", title="Use JWT", rationale="Stateless auth", paths=[])
+        assert _compact_decision_line(d_obj, path_exists=lambda _p: False) == (
+            "- Use JWT: Stateless auth (#d-1)"
+        )
+
+    def test_build_context_pack_selected_only_probing_and_entity_exists_cache(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "keep.py").write_text("ok = True", encoding="utf-8")
+        project_paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
+
+        entity_path_calls: list[str] = []
+        original_entity_path = ProjectPaths.entity_path
+
+        def tracked_entity_path(self_paths: ProjectPaths, stored: str) -> Path:
+            entity_path_calls.append(stored)
+            return original_entity_path(self_paths, stored)
+
+        monkeypatch.setattr(ProjectPaths, "entity_path", tracked_entity_path)
+
+        probed_via_predicate: list[str] = []
+
+        def tracked_exists(stored: str) -> bool:
+            probed_via_predicate.append(stored)
+            return project_paths.entity_exists(stored)
+
+        selected_c = make_constraint(
+            id="c-selected",
+            description="Selected rule",
+            ts="2025-02-01T00:00:00Z",
+            paths=[
+                "src/keep.py",
+                "src/gone.py",
+                "src/" + "truncated_hidden_" * 5 + ".py",
+            ],
+        )
+        omitted_c = make_constraint(
+            id="c-omitted",
+            description="Omitted older rule",
+            ts="2024-01-01T00:00:00Z",
+            paths=["src/omitted_never_probed.py"],
+        )
+        selected_d = make_decision(
+            id="d-selected",
+            title="Keep shared",
+            rationale="Shares missing path",
+            ts="2025-02-01T00:00:00Z",
+            paths=["src/gone.py"],
+        )
+
+        budget_c = estimate_tokens(_compact_constraint_line(selected_c)) + 2
+        result = build_context_pack(
+            [selected_d],
+            [omitted_c, selected_c],
+            max_constraint_tokens=budget_c,
+            max_decision_tokens=500,
+            keywords=None,
+            path_exists=tracked_exists,
+        )
+
+        assert [item.id for item in result.constraints] == ["c-selected"]
+        assert "src/omitted_never_probed.py" not in probed_via_predicate
+        assert all("truncated_hidden_" not in path for path in probed_via_predicate)
+        assert probed_via_predicate.count("src/gone.py") == 2
+        assert entity_path_calls.count("src/gone.py") == 1
+        assert "bound: src/keep.py, src/gone.py (missing)..." in result.text
+        assert "affects: src/gone.py (missing)" in result.text
+
+    def test_build_context_pack_recency_fallback_annotates_missing_paths(self) -> None:
+        constraints = [
+            make_constraint(
+                id="c-mixed",
+                description="Keep API",
+                paths=["live.py", "stale.py"],
+            ),
+            make_constraint(id="c-pathless", description="Pure rule", paths=[]),
+        ]
+        decisions = [
+            make_decision(
+                id="d-missing",
+                title="Old design",
+                rationale="Moved module",
+                paths=["old.py"],
+            ),
+        ]
+        result = build_context_pack(
+            decisions,
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=None,
+            path_exists=lambda p: p == "live.py",
+        )
+        assert "- Keep API (#c-mixed, bound: live.py, stale.py (missing))" in result.text
+        assert "- Pure rule (#c-pathless)" in result.text
+        assert "- Old design: Moved module (#d-missing, affects: old.py (missing))" in result.text
+
+    def test_build_context_pack_keyword_mode_annotates_missing_paths(self) -> None:
+        mixed = make_constraint(
+            id="c-mixed",
+            description="argon2 auth rule",
+            paths=["src/live.py", "src/old.py"],
+        )
+        distractor = make_constraint(id="c-other", description="unrelated topic")
+        result = build_context_pack(
+            [],
+            [mixed, distractor],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+            path_exists=lambda p: p == "src/live.py",
+        )
+        assert "- argon2 auth rule (#c-mixed, bound: src/live.py, src/old.py (missing))" in (
+            result.text
+        )
+
+    def test_build_context_pack_base_dir_annotates_missing_paths(self, tmp_path: Path) -> None:
+        (tmp_path / "present.py").write_text("ok = True", encoding="utf-8")
+        c_obj = make_constraint(
+            id="c-bd",
+            description="Rule with base dir",
+            paths=["present.py", "absent.py"],
+        )
+        result = build_context_pack(
+            [],
+            [c_obj],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=None,
+            base_dir=tmp_path,
+        )
+        assert "bound: present.py, absent.py (missing)" in result.text
+
+    def test_build_context_pack_skips_annotation_when_no_liveness_anchor(self) -> None:
+        c_obj = make_constraint(
+            id="c-no-anchor",
+            description="Rule without anchor",
+            paths=["never/checked/without/anchor.py"],
+        )
+        result = build_context_pack(
+            [],
+            [c_obj],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=None,
+        )
+        assert "bound: never/checked/without/anchor.py)" in result.text
+        assert "(missing)" not in result.text
