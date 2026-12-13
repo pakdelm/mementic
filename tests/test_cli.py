@@ -1756,7 +1756,7 @@ class TestUnifiedQuery:
     def test_default_human_mode_shows_snippets_and_deprecated_successors(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Default human mode includes deprecated entries, snippets, and Superseded By."""
+        """Default human mode includes deprecated entries, Rationale, and Superseded By."""
         store = _seed_query_store(tmp_path, monkeypatch)
         _seed_decision(
             store,
@@ -1776,9 +1776,10 @@ class TestUnifiedQuery:
         assert "[mementic: 0 constraints, 2 decisions | authentication]" in output
         assert "Superseded By" in output
         assert "use-jwt (Use JWT Auth)" in output
-        assert "Match" in output
-        assert "Token-based authentication" in output
-        assert "Cookie-based authentication" in output
+        assert "Match" not in output
+        assert "Rationale" in output
+        assert "Token-based authentication for APIs" in output
+        assert "Cookie-based authentication for APIs" in output
         # Live entry ranks before deprecated entry on tied BM25 scores.
         rows = [line for line in output.splitlines() if "use-jwt" in line or "old-auth" in line]
         assert rows[0].lstrip("│ ").startswith("use-jwt")

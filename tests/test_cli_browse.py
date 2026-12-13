@@ -463,7 +463,7 @@ def test_query_search_never_ellipsizes_slugs_or_columns_on_narrow_terminal(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Human mementic query folds long IDs, titles, descriptions, snippets, and successors."""
+    """Human mementic query folds long IDs, titles, rationales, descriptions, and successors."""
     monkeypatch.setattr("mementic.console.console._width", 80)
     db_path = _init_project(tmp_path, monkeypatch)
     dec_id = "dec-query-fold-slug-exactly-forty-chars1"
@@ -509,6 +509,8 @@ def test_query_search_never_ellipsizes_slugs_or_columns_on_narrow_terminal(
 
     assert "…" not in output
     assert "..." not in output
+    assert "Match" not in output
+    assert "Rationale" in output
 
     lines = output.splitlines()
 
@@ -531,17 +533,16 @@ def test_query_search_never_ellipsizes_slugs_or_columns_on_narrow_terminal(
             for col_start, col_end in zip(starts, ends, strict=True)
         ]
 
-    dec_cols = _extract_columns("Decisions (1)", ("ID", "Title", "Match", "Superseded By"))
+    dec_cols = _extract_columns("Decisions (1)", ("ID", "Title", "Rationale", "Superseded By"))
     assert re.sub(r"\s+", "", dec_cols[0]) == dec_id
     assert re.sub(r"\s+", "", dec_cols[1]) == dec_title
     assert dec_cols[2] == dec_rationale
     assert re.sub(r"\s+", "", dec_cols[3]) == f"{dec_succ_id}({dec_succ_title})"
 
-    con_cols = _extract_columns("Constraints (1)", ("ID", "Description", "Match", "Superseded By"))
+    con_cols = _extract_columns("Constraints (1)", ("ID", "Description", "Superseded By"))
     assert re.sub(r"\s+", "", con_cols[0]) == con_id
     assert con_cols[1] == con_desc
-    assert con_cols[2] == con_desc
-    assert re.sub(r"\s+", "", con_cols[3]) == f"{con_succ_id}({con_succ_title})"
+    assert re.sub(r"\s+", "", con_cols[2]) == f"{con_succ_id}({con_succ_title})"
 
 
 def test_list_decisions_accepted_preserves_status_flag_in_footer(
