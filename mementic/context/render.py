@@ -153,8 +153,10 @@ def format_context_pack_json(
         max_constraint_tokens: Token budget for constraints.
         max_decision_tokens: Token budget for decisions.
         keywords: Optional query keywords.
-        path_exists: Optional liveness predicate.
-        base_dir: Optional entity-path anchor.
+        path_exists: Retained for signature compatibility; unused because JSON
+            returns raw entity paths.
+        base_dir: Retained for signature compatibility; unused because JSON
+            returns raw entity paths.
 
     Returns:
         Dict with ``summary``, ``constraints``, and ``decisions`` keys.
@@ -165,8 +167,6 @@ def format_context_pack_json(
         max_constraint_tokens,
         max_decision_tokens,
         keywords=keywords,
-        path_exists=path_exists,
-        base_dir=base_dir,
     )
     stats = result.stats
 
