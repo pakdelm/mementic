@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spec 50: constraints are now pathless (repo-wide) by default (matching decisions) with optional file or directory `--entity` scopes, `mementic query file` and `query files` unify ancestor-directory matching with `mementic check`, and `enforcement.md`, `AGENTS.md`, and `README.md` drop the mandatory `query file` gate in favor of a 3-step workflow while keeping `query file`/`query files` as optional commands.
 - Spec 55: `list`, `history`, and `log` no longer ellipsize slugs or successor IDs in Rich tables; human `mementic query` folds slug/successor columns, shows full `Rationale` on decisions, and drops the `Match` snippet column; and ambiguous slug prefixes exit 1 with matching candidates before opening a write transaction.
 - Spec 58: stop silently dropping live entries with missing `--entity` paths from `mementic query -c`, `mementic query --json`, and `mementic query keywords` (reversing Spec 50/51 dead-path filtering), returning all matching live entries and annotating absent displayed paths with `(missing)` in text packs.
+- Spec 60: `mementic query --help` documents free-text usage and `-c`/`--compact`, and `mementic query file` / `query files` truncate long `bound:` path lists (the `(matched: ...)` suffix stays complete).
 
 ### Deprecated
 
