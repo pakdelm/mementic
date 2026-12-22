@@ -1888,3 +1888,79 @@ class TestUnifiedQuery:
         assert "No such option: --max-tokens" in output
         assert "_query" not in output
         mock_resolve_store.assert_not_called()
+
+
+class TestQueryHelp:
+    """Tests for ``mementic query --help``, bare ``mementic query``, and subcommand help."""
+
+    _HELP_ENV: dict[str, str] = {"COLUMNS": "160"}
+
+    def test_query_help_displays_free_text_usage_compact_flag_and_subcommands(self) -> None:
+        """``mementic query --help`` documents free-text usage, ``-c/--compact``, and commands."""
+        result = runner.invoke(app, ["query", "--help"], prog_name="mementic", env=self._HELP_ENV)
+
+        assert result.exit_code == 0
+        output = _strip_ansi(result.output)
+        assert "mementic query [OPTIONS] <topic or question>" in output
+        assert "mementic query COMMAND [ARGS]..." in output
+        command_usage_line = next(
+            line for line in output.splitlines() if "COMMAND [ARGS]..." in line
+        )
+        assert "[TERMS]..." not in command_usage_line
+        assert "terms" in output
+        assert re.search(r"(?<!\S)--compact(?!\S)", output)
+        assert re.search(r"(?<!\S)-c(?!\S)", output)
+        assert "--help" in output
+        assert "Agent-friendly output: summary line plus undecorated pack text" in output
+        commands_section = output.split("Commands", maxsplit=1)[1]
+        for subcommand in ("file", "files", "stats"):
+            assert re.search(rf"(?m)^[│|\s]+{re.escape(subcommand)}\s+", commands_section)
+        for hidden in ("_query", "keywords", "search"):
+            assert hidden not in output
+
+    def test_query_no_args_exits_cleanly_without_leaking_internal_command(self) -> None:
+        """Bare ``mementic query`` exits 2 with both usage lines and never leaks ``_query``."""
+        result = runner.invoke(app, ["query"], prog_name="mementic", env=self._HELP_ENV)
+
+        assert result.exit_code == 2
+        output = _strip_ansi(result.output)
+        assert "mementic query [OPTIONS] <topic or question>" in output
+        assert "mementic query COMMAND [ARGS]..." in output
+        assert "_query" not in output
+
+    @pytest.mark.parametrize("subcommand", ["file", "files", "stats"])
+    def test_query_subcommand_help_works(self, subcommand: str) -> None:
+        """Each visible query subcommand renders its own ``--help`` cleanly."""
+        result = runner.invoke(
+            app, ["query", subcommand, "--help"], prog_name="mementic", env=self._HELP_ENV
+        )
+
+        assert result.exit_code == 0
+        output = _strip_ansi(result.output)
+        assert f"mementic query {subcommand}" in output
+        assert "_query" not in output
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["query", "jwt"],
+            ["query", "-c", "jwt"],
+            ["query", "jwt", "-c"],
+        ],
+    )
+    def test_query_free_text_and_compact_flag_positions_work(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        args: list[str],
+    ) -> None:
+        """Free-text queries work without ``-c`` and with ``-c`` before or after terms."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(app, args)
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        output = _strip_ansi(result.stdout)
+        assert output.count("[mementic:") == 1
+        assert "use-jwt" in output
