@@ -12,7 +12,11 @@ import typer
 from typer.core import TyperCommand, TyperGroup
 
 if TYPE_CHECKING:
-    from typer._click import Context as ClickContext
+    from typer._click import (
+        Context as ClickContext,
+        HelpFormatter as ClickHelpFormatter,
+        Parameter as ClickParameter,
+    )
 
 from mementic.cli import context
 from mementic.cli.query_files import files
@@ -34,6 +38,10 @@ _COL_ID: str = "ID"
 _COL_TITLE: str = "Title"
 _COL_DESCRIPTION: str = "Description"
 _COL_RATIONALE: str = "Rationale"
+
+_USAGE_PREFIX: str = "Usage: "
+_FREE_TEXT_METAVAR: str = "<topic or question>"
+_FREE_TEXT_USAGE_ARGS: str = f"[OPTIONS] {_FREE_TEXT_METAVAR}"
 
 
 class _DefaultQueryContext(typer.Context):
@@ -58,11 +66,48 @@ class QueryTyperGroup(TyperGroup):
 
     DEFAULT_COMMAND_NAME: str = "_query"
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._formatting_help: bool = False
+
     def parse_args(self, ctx: ClickContext, args: list[str]) -> list[str]:
         """Route non-subcommand invocations and option-first queries to ``_query``."""
         if args and args[0] not in ("-h", "--help") and args[0] not in self.commands:
             args = [self.DEFAULT_COMMAND_NAME, *args]
         return super().parse_args(ctx, args)
+
+    def format_usage(self, ctx: ClickContext, formatter: ClickHelpFormatter) -> None:
+        """Render usage lines for both free-text queries and subcommands."""
+        formatter.write_usage(
+            ctx.command_path,
+            _FREE_TEXT_USAGE_ARGS,
+            prefix=_USAGE_PREFIX,
+        )
+        formatter.write_usage(
+            ctx.command_path,
+            self.subcommand_metavar,
+            prefix=" " * len(_USAGE_PREFIX),
+        )
+
+    def format_help(self, ctx: ClickContext, formatter: ClickHelpFormatter) -> None:
+        """Render group help including the default query command's visible parameters."""
+        previous = self._formatting_help
+        self._formatting_help = True
+        try:
+            super().format_help(ctx, formatter)
+        finally:
+            self._formatting_help = previous
+
+    def get_params(self, ctx: ClickContext) -> list[ClickParameter]:
+        """Prepend non-hidden default query parameters while formatting group help."""
+        params = super().get_params(ctx)
+        if not self._formatting_help:
+            return params
+        default_cmd = self.commands.get(self.DEFAULT_COMMAND_NAME)
+        if default_cmd is None:
+            return params
+        forwarded = [param for param in default_cmd.params if not getattr(param, "hidden", False)]
+        return [*forwarded, *params]
 
 
 query_app = typer.Typer(
@@ -233,7 +278,9 @@ def _run_query(
 @query_app.command(name="_query", hidden=True, cls=_DefaultQueryCommand)
 def _query(
     terms: list[str] | None = typer.Argument(
-        None, help="Search terms or natural-language question (e.g. 'how do we handle auth')"
+        None,
+        metavar=_FREE_TEXT_METAVAR,
+        help="Search terms or natural-language question (e.g. 'how do we handle auth')",
     ),
     compact: bool = typer.Option(
         False,
@@ -245,7 +292,8 @@ def _query(
     """Search constraints and decisions by natural-language question or keywords."""
     if not terms:
         typer.echo(
-            "Error: Missing search terms. Usage: mementic query [-c/--compact] <topic or question>",
+            "Error: Missing search terms. "
+            f"Usage: mementic query [-c/--compact] {_FREE_TEXT_METAVAR}",
             err=True,
         )
         raise typer.Exit(code=2)
