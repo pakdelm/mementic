@@ -1825,7 +1825,6 @@ class TestUnifiedQuery:
         with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
             kw = runner.invoke(app, ["query", "keywords", "jwt", "-c"])
             srch = runner.invoke(app, ["query", "search", "stateless"])
-            bad_tokens = runner.invoke(app, ["query", "jwt", "--max-tokens", "0"])
 
         assert kw.exit_code == 0, f"stderr: {kw.stderr}"
         kw_out = _strip_ansi(kw.stdout)
@@ -1836,9 +1835,6 @@ class TestUnifiedQuery:
         srch_out = _strip_ansi(srch.stdout)
         assert srch_out.count("[mementic:") == 1
         assert "c-stateless" in srch_out
-
-        assert bad_tokens.exit_code == 2
-        assert "--max-tokens" in _strip_ansi(bad_tokens.stderr or bad_tokens.stdout)
 
     def test_missing_terms_does_not_leak_internal_command_name(self) -> None:
         """Missing terms and help/option errors never leak the hidden ``_query`` name."""
@@ -1858,26 +1854,6 @@ class TestUnifiedQuery:
         assert unknown_opt.exit_code == 2
         assert "_query" not in _strip_ansi(unknown_opt.output)
 
-    def test_max_tokens_rejected_in_default_human_mode_and_allowed_in_pack_modes(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``--max-tokens`` errors in default human search and works in pack modes."""
-        store = _seed_query_store(tmp_path, monkeypatch)
-
-        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
-            human = runner.invoke(app, ["query", "--max-tokens", "5", "jwt"])
-            kw = runner.invoke(app, ["query", "keywords", "--max-tokens", "5", "jwt"])
-            compact = runner.invoke(app, ["query", "-c", "--max-tokens", "5", "jwt"])
-
-        assert human.exit_code == 2
-        human_err = _strip_ansi(human.stderr or human.output)
-        assert "--max-tokens" in human_err
-        assert "context-pack" in human_err
-        assert "--json" not in human_err
-
-        assert kw.exit_code == 0, f"stderr: {kw.stderr}"
-        assert compact.exit_code == 0, f"stderr: {compact.stderr}"
-
     @pytest.mark.parametrize(
         "args",
         [
@@ -1891,3 +1867,24 @@ class TestUnifiedQuery:
         result = runner.invoke(app, args)
         assert result.exit_code == 2
         assert "No such option: --json" in _strip_ansi(result.stderr or result.output)
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["query", "--max-tokens", "100", "jwt"],
+            ["query", "-c", "--max-tokens", "100", "jwt"],
+            ["query", "keywords", "--max-tokens", "100", "jwt"],
+            ["query", "file", "src/auth.py", "--max-tokens", "100"],
+            ["query", "files", "src/auth.py", "--max-tokens", "100"],
+        ],
+    )
+    def test_max_tokens_flag_rejected_on_query_commands(self, args: list[str]) -> None:
+        """``--max-tokens`` is retired from all query commands without opening the store."""
+        with patch("mementic.cli.context.resolve_store") as mock_resolve_store:
+            result = runner.invoke(app, args)
+
+        assert result.exit_code == 2
+        output = _strip_ansi(result.stderr or result.output)
+        assert "No such option: --max-tokens" in output
+        assert "_query" not in output
+        mock_resolve_store.assert_not_called()

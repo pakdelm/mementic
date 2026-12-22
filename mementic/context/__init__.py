@@ -6,7 +6,6 @@ from mementic.context.builder import (
     ContextPackResult,
     ContextPackStats,
     build_context_pack,
-    split_pack_budget,
 )
 from mementic.context.ranking import (
     FIELD_WEIGHT_DESCRIPTION,
@@ -66,6 +65,5 @@ __all__ = [
     "rank_keyword_section",
     "search_entries",
     "search_store",
-    "split_pack_budget",
     "truncate_ranked",
 ]

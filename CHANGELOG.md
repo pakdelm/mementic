@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Spec 62: `--json` output flag from `mementic query`, `mementic query keywords`, and `mementic query file`, along with `format_context_pack_json` and `format_file_history_json` from `mementic.context`, standardizing agent and script output on `-c`/`--compact`.
+- Spec 63: `--max-tokens` flag from `mementic query`, `mementic query keywords`, `mementic query file`, and `mementic query files`, along with `split_pack_budget` from `mementic.context`, while keeping internal default token budgets.
 
 ## [0.5.7] - 2026-12-13
 

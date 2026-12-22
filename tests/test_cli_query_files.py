@@ -281,35 +281,6 @@ def test_all_paths_unmatched_reports_all_and_exits_zero(
     assert _unmatched_lines(text) == ["- src/gone.py", "- src/also_gone.py"]
 
 
-@pytest.mark.parametrize("max_tokens", [0, -1, -50])
-def test_non_positive_max_tokens_exits_two(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_tokens: int
-) -> None:
-    """``--max-tokens`` below one exits 2 without opening the store."""
-    _init(tmp_path, monkeypatch)
-    calls: list[None] = []
-    original_init = MementicStore.__init__
-
-    def counting_init(self: MementicStore, *args: Any, **kwargs: Any) -> None:
-        calls.append(None)
-        original_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(MementicStore, "__init__", counting_init)
-
-    result = _run(
-        "query",
-        "files",
-        "src/a.py",
-        "--max-tokens",
-        str(max_tokens),
-        "-c",
-    )
-
-    assert result.exit_code == 2
-    assert f"Error: --max-tokens must be at least 1 (got {max_tokens})." in result.stderr
-    assert calls == []
-
-
 @pytest.mark.parametrize("flag", ["-c", "--compact"])
 def test_default_output_renders_rich_panel_and_compact_omits_panel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
