@@ -1,8 +1,7 @@
-"""Context-pack construction, budget splits, and markdown section rendering."""
+"""Context-pack construction and markdown section rendering."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,30 +20,10 @@ CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS: int = 500
 CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS: int = 500
 
 _MISSING_SUFFIX: str = " (missing)"
-_TRUNCATION_HINT: str = "refine keywords or raise --max-tokens"
+_TRUNCATION_HINT: str = "refine keywords"
 _ALL_STOP_WORDS_HINT: str = (
     "_No searchable terms left after removing common stop words. Try specific topic keywords._"
 )
-
-
-def split_pack_budget(total: int | None) -> tuple[int, int]:
-    """Split a total pack token budget into ``(constraints, decisions)``.
-
-    ``None`` returns the defaults. Otherwise the total is divided
-    proportionally to the default split; the constraint share is floored
-    and the remainder goes to decisions, so no zero-token section is
-    reachable.
-    """
-    if total is None:
-        return (
-            CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
-            CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
-        )
-    share = CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS / (
-        CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS + CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS
-    )
-    constraint_tokens = math.floor(total * share)
-    return (constraint_tokens, total - constraint_tokens)
 
 
 def _path_checker(base_dir: str | Path) -> PathExists:

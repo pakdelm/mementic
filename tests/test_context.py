@@ -7,9 +7,12 @@ from typing import Any
 
 import pytest
 
+import mementic.context
+import mementic.context.builder
 from mementic.context import (
     CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
     CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
+    DEFAULT_EVOLUTION_MAX_TOKENS,
     FIELD_WEIGHT_DESCRIPTION,
     FIELD_WEIGHT_RATIONALE,
     FIELD_WEIGHT_TITLE,
@@ -1514,20 +1517,18 @@ class TestDefaultBudgets:
         )
         assert total == 1000
 
-    def test_max_tokens_override_splits_proportionally(self) -> None:
-        from mementic.context import split_pack_budget
-
-        c_tokens, d_tokens = split_pack_budget(100)
-        assert c_tokens == 50
-        assert d_tokens == 50
-
-    def test_max_tokens_none_returns_defaults(self) -> None:
-        from mementic.context import split_pack_budget
-
-        assert split_pack_budget(None) == (
-            CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
-            CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
+    def test_default_split_totals_1000(self) -> None:
+        assert CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS == 500
+        assert CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS == 500
+        assert (
+            CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS + CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS
+            == 1000
         )
+
+    def test_split_pack_budget_removed(self) -> None:
+        assert not hasattr(mementic.context, "split_pack_budget")
+        assert not hasattr(mementic.context.builder, "split_pack_budget")
+        assert DEFAULT_EVOLUTION_MAX_TOKENS == 1500
 
 
 class TestPackSurface:
@@ -1564,7 +1565,8 @@ class TestPackSurface:
     def test_truncation_marker_when_items_cut(self) -> None:
         result = self._keyword_pack(budget=40)
         text = str(result.text)
-        assert "+3 more below threshold - refine keywords or raise --max-tokens" in text
+        assert "+3 more below threshold - refine keywords" in text.splitlines()
+        assert "--max-tokens" not in text
 
     def test_no_marker_when_everything_shown(self) -> None:
         result = self._keyword_pack(budget=9999)
