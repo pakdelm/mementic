@@ -502,69 +502,6 @@ def test_query_keywords_nonsense_returns_no_matches_without_crash(
     assert "use-jwt-auth" not in output
 
 
-def test_query_keywords_max_tokens_override_truncates(project_dir: Path) -> None:
-    """--max-tokens overrides both section budgets proportionally (Spec 30)."""
-    _ok("add", "decision", "Use Jwt Auth", "-r", "Jwt tokens carry authentication claims")
-    _ok("add", "decision", "Jwt Refresh Flow", "-r", "Refresh tokens rotate jwt sessions nightly")
-    _ok(
-        "add",
-        "decision",
-        "Jwt Clock Skew",
-        "-r",
-        "Jwt token validation tolerates minor clock skew only",
-    )
-    _ok(
-        "add",
-        "decision",
-        "Jwt Key Rotation",
-        "-r",
-        "Rotate jwt signing tokens before the quarterly audit window",
-    )
-    _ok(
-        "add",
-        "decision",
-        "Jwt Audience Binding",
-        "-r",
-        "Every jwt token must pin its audience claim to one service",
-    )
-    _ok(
-        "add",
-        "decision",
-        "Unrelated Note",
-        "-r",
-        "Completely different filler topic for corpus diversity",
-    )
-    full = _ok("query", "keywords", "jwt", "tokens")
-    tiny = _ok("query", "keywords", "jwt", "tokens", "--max-tokens", "50")
-    full_text = _text(full)
-    tiny_text = _text(tiny)
-    # Both runs honor the [mementic: ...] echo contract.
-    for text in (full_text, tiny_text):
-        assert "[mementic:" in text
-    # The tiny budget renders fewer pack items than the default budgets
-    # even with the min-shown floor: five long jwt decisions cannot all fit.
-    assert tiny_text.count("(#") < full_text.count("(#")
-    assert "below threshold" in tiny_text
-
-
-def test_query_keywords_rejects_nonpositive_max_tokens(
-    project_dir: Path,
-) -> None:
-    """--max-tokens < 1 exits non-zero with an actionable message."""
-    result = _run("query", "keywords", "jwt", "--max-tokens", "0")
-    assert result.exit_code != 0
-    output = _text(result)
-    assert "--max-tokens" in output
-    assert "at least 1" in output
-
-
-def test_query_file_rejects_nonpositive_max_tokens(project_dir: Path) -> None:
-    """--max-tokens < 1 exits non-zero before opening the store."""
-    result = _run("query", "file", "src/auth.py", "--max-tokens", "0")
-    assert result.exit_code != 0
-    assert "--max-tokens" in _text(result)
-
-
 def test_query_file_finds_seeded_entry_by_path(project_dir: Path) -> None:
     # The file must exist on disk: dead paths are filtered lazily via a
     # filesystem check at read time (Spec 29), no pre-query cleanup scans.

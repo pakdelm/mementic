@@ -17,12 +17,12 @@ if TYPE_CHECKING:
 from mementic.cli import context
 from mementic.cli.query_files import files
 from mementic.context import (
-    DEFAULT_EVOLUTION_MAX_TOKENS,
+    CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
+    CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
     build_context_pack,
     format_constraint_line,
     format_evolution,
     search_store,
-    split_pack_budget,
 )
 from mementic.text import sanitize
 
@@ -71,22 +71,9 @@ query_app = typer.Typer(
 )
 
 
-def _validate_max_tokens(max_tokens: int | None) -> None:
-    """Exit with code 2 when ``--max-tokens`` is provided and non-positive."""
-    if max_tokens is not None and max_tokens < 1:
-        typer.echo(
-            f"Error: --max-tokens must be at least 1 (got {max_tokens}). "
-            "Pass a positive total token budget, or omit the flag to use "
-            "the module defaults.",
-            err=True,
-        )
-        raise typer.Exit(code=2)
-
-
 def _run_pack_query(
     terms: list[str],
     *,
-    max_tokens: int | None,
     compact: bool,
 ) -> None:
     """Run a live-only context-pack query with missing-path annotations."""
@@ -94,13 +81,12 @@ def _run_pack_query(
     with context.resolve_store(paths) as store:
         constraints = store.get_live_constraints()
         decisions = store.get_live_decisions()
-    max_constraint_tokens, max_decision_tokens = split_pack_budget(max_tokens)
 
     result = build_context_pack(
         decisions,
         constraints,
-        max_constraint_tokens=max_constraint_tokens,
-        max_decision_tokens=max_decision_tokens,
+        max_constraint_tokens=CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
+        max_decision_tokens=CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
         keywords=terms,
         path_exists=paths.entity_exists,
     )
@@ -233,27 +219,14 @@ def _run_human_search(terms: list[str], *, show_rationale: bool) -> None:
 def _run_query(
     terms: list[str],
     *,
-    max_tokens: int | None = None,
     compact: bool = False,
     include_deprecated: bool = True,
     show_rationale: bool = True,
 ) -> None:
     """Dispatch a query across compact pack and human search modes."""
-    _validate_max_tokens(max_tokens)
     if compact or not include_deprecated:
-        _run_pack_query(
-            terms,
-            max_tokens=max_tokens,
-            compact=compact,
-        )
+        _run_pack_query(terms, compact=compact)
         return
-    if max_tokens is not None:
-        typer.echo(
-            "Error: --max-tokens only applies to context-pack output "
-            "(-c/--compact or `query keywords`).",
-            err=True,
-        )
-        raise typer.Exit(code=2)
     _run_human_search(terms, show_rationale=show_rationale)
 
 
@@ -261,11 +234,6 @@ def _run_query(
 def _query(
     terms: list[str] | None = typer.Argument(
         None, help="Search terms or natural-language question (e.g. 'how do we handle auth')"
-    ),
-    max_tokens: int | None = typer.Option(
-        None,
-        "--max-tokens",
-        help="Total token budget for the pack; overrides both section budgets proportionally",
     ),
     compact: bool = typer.Option(
         False,
@@ -283,7 +251,6 @@ def _query(
         raise typer.Exit(code=2)
     _run_query(
         terms,
-        max_tokens=max_tokens,
         compact=compact,
         include_deprecated=True,
         show_rationale=True,
@@ -295,11 +262,6 @@ def keywords(
     keywords: list[str] = typer.Argument(
         ..., help="Keywords for matching (e.g. auth login session pydantic)"
     ),
-    max_tokens: int | None = typer.Option(
-        None,
-        "--max-tokens",
-        help="Total token budget for the pack; overrides both section budgets proportionally",
-    ),
     compact: bool = typer.Option(
         False,
         "--compact",
@@ -310,7 +272,6 @@ def keywords(
     """Return ranked context pack of constraints and decisions matched by keywords."""
     _run_query(
         keywords,
-        max_tokens=max_tokens,
         compact=compact,
         include_deprecated=False,
         show_rationale=False,
@@ -321,11 +282,6 @@ def keywords(
 def file(
     path: str = typer.Argument(..., help="File path to trace evolution for"),
     prefix: bool = typer.Option(False, "--prefix", help="Use prefix matching for entity paths"),
-    max_tokens: int = typer.Option(
-        DEFAULT_EVOLUTION_MAX_TOKENS,
-        "--max-tokens",
-        help="Maximum token budget for the decision trace",
-    ),
     compact: bool = typer.Option(
         False,
         "--compact",
@@ -334,12 +290,6 @@ def file(
     ),
 ) -> None:
     """Show constraints and decisions affecting a specific file."""
-    if max_tokens < 1:
-        typer.echo(
-            f"Error: --max-tokens must be at least 1 (got {max_tokens}).",
-            err=True,
-        )
-        raise typer.Exit(code=2)
     paths = context.resolve_paths()
     try:
         canonical_path = paths.canonical_entity_path(path)
@@ -362,7 +312,7 @@ def file(
             canonical_path, prefix=prefix, path_exists=paths.entity_exists
         )
 
-    evolution_text = format_evolution(canonical_path, decisions, max_tokens=max_tokens)
+    evolution_text = format_evolution(canonical_path, decisions)
     if constraints:
         evolution_text += "\n\n### Constraints\n"
         for constraint in constraints:

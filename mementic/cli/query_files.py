@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 import typer
 
 from mementic.cli import context
-from mementic.context import DEFAULT_EVOLUTION_MAX_TOKENS, format_merged_history
+from mementic.context import format_merged_history
 from mementic.models import Constraint, Decision
 from mementic.store import MementicStore
 from mementic.text import sanitize
@@ -135,11 +135,6 @@ def _collect_merged_entries(
 
 def files(
     paths: list[str] = typer.Argument(..., help="One or more file paths to inspect"),
-    max_tokens: int = typer.Option(
-        DEFAULT_EVOLUTION_MAX_TOKENS,
-        "--max-tokens",
-        help="Token budget for merged decision lines; constraints are never truncated",
-    ),
     compact: bool = typer.Option(
         False,
         "--compact",
@@ -149,16 +144,9 @@ def files(
 ) -> None:
     """Show constraints and decisions affecting one or more files.
 
-    Decisions that exceed the ``--max-tokens`` budget are dropped and
+    Decisions that exceed the internal token budget are dropped and
     replaced by a trailing count line; constraints are always shown in full.
     """
-    if max_tokens < 1:
-        typer.echo(
-            f"Error: --max-tokens must be at least 1 (got {max_tokens}).",
-            err=True,
-        )
-        raise typer.Exit(code=2)
-
     project_paths = context.resolve_paths()
     try:
         canonical_paths = [project_paths.canonical_entity_path(raw) for raw in paths]
@@ -179,7 +167,6 @@ def files(
         merged_decisions,
         merged_constraints,
         unmatched_paths=unmatched_paths,
-        max_tokens=max_tokens,
     )
     path_label = _format_paths_summary(unique_paths)
     typer.echo(
