@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from mementic.context.ranking import rank_and_truncate
 from mementic.models import Constraint, Decision
+from mementic.text import truncate_entity_list
 
 DEFAULT_EVOLUTION_MAX_TOKENS: int = 1500
 
@@ -18,6 +19,9 @@ def _compact_evolution_line(decision: Decision) -> str:
 def format_constraint_line(constraint: Constraint) -> str:
     """Format a constraint with its bound entities on one line.
 
+    Bound path lists longer than ``MAX_ENTITY_LIST_CHARS`` are truncated at a
+    delimiter boundary via :func:`mementic.text.truncate_entity_list`.
+
     Args:
         constraint: Constraint to render.
 
@@ -25,7 +29,7 @@ def format_constraint_line(constraint: Constraint) -> str:
         Line of the form ``- <description> (#<id>, bound: <entities>)`` with
         ``none`` when the constraint binds no paths.
     """
-    entities = ", ".join(constraint.paths) if constraint.paths else "none"
+    entities = truncate_entity_list(constraint.paths) if constraint.paths else "none"
     return f"- {constraint.description} (#{constraint.id}, bound: {entities})"
 
 

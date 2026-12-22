@@ -19,6 +19,7 @@ from typer.testing import CliRunner, Result
 
 from mementic.cli import app
 from mementic.store import MementicStore
+from mementic.text import MAX_ENTITY_LIST_CHARS, truncate_entity_list
 
 runner = CliRunner()
 
@@ -404,3 +405,33 @@ def test_multi_ancestor_rule_rendered_once(tmp_path: Path, monkeypatch: pytest.M
     lines = [line for line in text.splitlines() if "Multi ancestor rule" in line]
     assert len(lines) == 1
     assert lines[0].endswith("(matched: src/auth/login.py)")
+
+
+def test_query_file_and_files_truncate_long_bound_paths_and_preserve_matched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``query file`` and ``query files`` truncate ``bound:`` while keeping ``matched:`` intact."""
+    _init(tmp_path, monkeypatch)
+    paths = [f"src/very/deep/module/path_{index:02d}.py" for index in range(1, 6)]
+    assert len(", ".join(paths)) > MAX_ENTITY_LIST_CHARS
+    for path in paths:
+        _write(tmp_path, path)
+    _add_constraint(*paths, description="Wide bound rule")
+
+    expected_bound = truncate_entity_list(paths)
+    assert expected_bound.endswith("...")
+
+    file_text = _text(_ok("query", "file", paths[0], "-c"))
+    file_lines = [line for line in file_text.splitlines() if "Wide bound rule" in line]
+    assert len(file_lines) == 1
+    assert f"bound: {expected_bound})" in file_lines[0]
+    assert paths[-1] not in file_lines[0]
+
+    files_text = _text(_ok("query", "files", *paths, "-c"))
+    files_lines = [line for line in files_text.splitlines() if "Wide bound rule" in line]
+    assert len(files_lines) == 1
+    expected_matched = ", ".join(paths)
+    assert f"bound: {expected_bound}) (matched: {expected_matched})" in files_lines[0]
+    matched_portion = files_lines[0].split("(matched: ", 1)[1].removesuffix(")")
+    assert "..." not in matched_portion
+    assert matched_portion.split(", ") == paths

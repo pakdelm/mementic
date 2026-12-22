@@ -35,7 +35,12 @@ from mementic.context.render import _compact_evolution_line
 from mementic.models import Constraint, Decision
 from mementic.paths import ProjectPaths
 from mementic.schema import utc_now
-from mementic.text import estimate_tokens, slugify, truncate_entity_list
+from mementic.text import (
+    MAX_ENTITY_LIST_CHARS,
+    estimate_tokens,
+    slugify,
+    truncate_entity_list,
+)
 
 
 def build_pack(*args: Any, **kwargs: Any) -> ContextPackResult:
@@ -450,6 +455,29 @@ class TestFormatConstraintLine:
         parameters = list(inspect.signature(format_constraint_line).parameters)
         assert parameters == ["constraint"]
 
+    def test_truncates_long_bound_path_list_at_delimiter_boundary(self) -> None:
+        paths = [f"src/very/deep/module/path_{index:02d}.py" for index in range(1, 6)]
+        assert len(", ".join(paths)) > MAX_ENTITY_LIST_CHARS
+        constraint = make_constraint(id="c-long", description="Hard rule", paths=paths)
+
+        line = format_constraint_line(constraint)
+
+        expected_bound = truncate_entity_list(paths)
+        assert expected_bound.endswith("...")
+        assert line == f"- Hard rule (#c-long, bound: {expected_bound})"
+        assert paths[-1] not in line
+        bound_body = expected_bound.removesuffix("...")
+        assert all(segment in paths for segment in bound_body.split(", "))
+
+    def test_truncates_single_long_bound_path_fallback(self) -> None:
+        long_path = "src/" + "a" * (MAX_ENTITY_LIST_CHARS + 20) + ".py"
+        constraint = make_constraint(id="c-single", description="Hard rule", paths=[long_path])
+
+        line = format_constraint_line(constraint)
+
+        expected_bound = f"{long_path[:MAX_ENTITY_LIST_CHARS]}..."
+        assert line == f"- Hard rule (#c-single, bound: {expected_bound})"
+
 
 class TestFormatMergedHistory:
     def test_renders_header_constraints_decisions_and_matched_annotations(self) -> None:
@@ -542,6 +570,26 @@ class TestFormatMergedHistory:
         assert "- ghost/b.py" in output
         assert "### Constraints" not in output
         assert "### Decisions" not in output
+
+    def test_truncates_bound_paths_while_preserving_untruncated_matched_suffix(self) -> None:
+        paths = [f"src/very/deep/module/path_{index:02d}.py" for index in range(1, 6)]
+        assert len(", ".join(paths)) > MAX_ENTITY_LIST_CHARS
+        constraint = make_constraint(id="c-wide", description="Wide rule", paths=paths)
+
+        output = format_merged_history(
+            paths,
+            [],
+            [(constraint, paths)],
+            max_tokens=9999,
+        )
+
+        expected_bound = truncate_entity_list(paths)
+        expected_matched = ", ".join(paths)
+        expected_line = (
+            f"- Wide rule (#c-wide, bound: {expected_bound}) (matched: {expected_matched})"
+        )
+        assert expected_line in output
+        assert "..." not in expected_matched
 
 
 class TestCompactConstraintLine:
