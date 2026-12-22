@@ -17,9 +17,7 @@ from mementic.context import (
     build_context_pack,
     document_frequencies,
     format_constraint_line,
-    format_context_pack_json,
     format_evolution,
-    format_file_history_json,
     format_merged_history,
     idf_weights,
     keyword_idf_score,
@@ -430,20 +428,6 @@ class TestFormatEvolution:
         output = format_evolution("test.py", decisions, max_tokens=9999)
 
         assert "more decisions omitted" not in output
-
-
-class TestFormatFileHistoryJson:
-    def test_preserves_caller_decision_order(self) -> None:
-        """Decisions serialize in the order the store returned them."""
-        decisions = [
-            d(make_decision(id="d-old", ts="2023-01-01T00:00:00Z"), 3),
-            d(make_decision(id="d-new", ts="2025-01-01T00:00:00Z"), 1),
-        ]
-
-        data = format_file_history_json("src/foo.py", decisions, [])
-
-        assert [entry["id"] for entry in data["decisions"]] == ["d-old", "d-new"]
-        assert data["file"] == "src/foo.py"
 
 
 class TestFormatConstraintLine:
@@ -1242,24 +1226,6 @@ class TestFormatContextPackKeywordRanking:
         assert [d.id for d in result.decisions] == ["d-strong"]
         assert "#d-weak" not in result.text
 
-    def test_json_summary_uses_normalized_terms(self) -> None:
-        """format_context_pack_json uses normalized_terms in its summary string."""
-        decision = make_decision(
-            id="d-cache",
-            title="Cache responses",
-            rationale="Faster lookups",
-        )
-        data = format_context_pack_json(
-            [decision],
-            [],
-            keywords=["what did we decide on caching"],
-            base_dir=Path(__file__).resolve().parent.parent,
-        )
-        assert "[decide, caching]" in data["summary"]
-        assert (
-            "0 of 0 constraints, 1 of 1 decisions matched for [decide, caching]" == data["summary"]
-        )
-
 
 class TestMissingPathSurvival:
     def test_old_entries_with_all_missing_paths_survive_keyword_pack_with_missing_marker(
@@ -2003,36 +1969,3 @@ class TestMissingPathAnnotation:
         )
         assert "bound: never/checked/without/anchor.py)" in result.text
         assert "(missing)" not in result.text
-
-    def test_json_pack_does_not_probe_path_exists(self, tmp_path: Path) -> None:
-        probed: list[str] = []
-
-        def probe(path: str) -> bool:
-            probed.append(path)
-            return False
-
-        (tmp_path / "src").mkdir()
-        (tmp_path / "src" / "present.py").write_text("# present\n", encoding="utf-8")
-        c_obj = make_constraint(
-            id="c-json",
-            description="argon2 rule with paths",
-            paths=["src/present.py", "src/missing.py"],
-        )
-        d_obj = make_decision(
-            id="d-json",
-            title="Use argon2",
-            rationale="Password hashing choice",
-            paths=["src/old.py"],
-        )
-
-        data = format_context_pack_json(
-            [d_obj],
-            [c_obj],
-            keywords=["argon2"],
-            path_exists=probe,
-            base_dir=tmp_path,
-        )
-
-        assert probed == []
-        assert data["constraints"][0]["entities"] == ["src/present.py", "src/missing.py"]
-        assert data["decisions"][0]["entities"] == ["src/old.py"]

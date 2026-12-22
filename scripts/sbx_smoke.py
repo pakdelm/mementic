@@ -119,7 +119,7 @@ def _smoke_one(
                 "query",
                 "file",
                 entity,
-                "--json",
+                "-c",
             ]
         )
         host_graph = workspace / ".mementic" / "graph.db"

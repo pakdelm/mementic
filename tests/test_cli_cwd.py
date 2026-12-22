@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 from pathlib import Path
@@ -154,11 +153,12 @@ def test_query_file_strips_symbol_and_line_suffixes(
     assert _run("add", "decision", "Use JWT", "-r", "Tokens", "-e", "src/auth.py").exit_code == 0
 
     for query in ("src/auth.py:handler", "src/auth.py:42", "src/auth.py:42:7"):
-        result = _run("query", "file", query, "--json")
+        result = _run("query", "file", query, "-c")
         assert result.exit_code == 0, _text(result)
-        data = json.loads(result.stdout)
-        assert data["file"] == "src/auth.py"
-        assert [decision["id"] for decision in data["decisions"]] == ["use-jwt"]
+        out = _strip_ansi(result.stdout)
+        assert "[mementic: 0 constraints, 1 decisions | src/auth.py]" in out
+        assert "## Evolution of src/auth.py" in out
+        assert "(#use-jwt)" in out
 
 
 def test_query_file_prefix_matches_cwd_relative_paths(
@@ -181,15 +181,17 @@ def test_query_file_prefix_matches_cwd_relative_paths(
         == 0
     )
 
-    exact = _run("query", "file", "repo-a/src", "--json")
-    prefixed = _run("query", "file", "repo-a/src", "--prefix", "--json")
+    exact = _run("query", "file", "repo-a/src", "-c")
+    prefixed = _run("query", "file", "repo-a/src", "--prefix", "-c")
 
     assert exact.exit_code == 0, _text(exact)
-    assert json.loads(exact.stdout)["decisions"] == []
+    exact_out = _strip_ansi(exact.stdout)
+    assert "[mementic: 0 constraints, 0 decisions | repo-a/src]" in exact_out
+    assert "(#repo-a-auth)" not in exact_out
     assert prefixed.exit_code == 0, _text(prefixed)
-    assert [decision["id"] for decision in json.loads(prefixed.stdout)["decisions"]] == [
-        "repo-a-auth"
-    ]
+    prefixed_out = _strip_ansi(prefixed.stdout)
+    assert "[mementic: 0 constraints, 1 decisions | repo-a/src]" in prefixed_out
+    assert "(#repo-a-auth)" in prefixed_out
 
 
 def test_query_file_prefix_with_trailing_separator_stays_within_directory(
@@ -203,18 +205,19 @@ def test_query_file_prefix_with_trailing_separator_stays_within_directory(
     _add_decision("Repo A Auth", "repo-a/src/auth.py")
     _add_decision("Repo A Legacy", "repo-a/src-legacy/x.py")
 
-    directory = _run("query", "file", "repo-a/src/", "--prefix", "--json")
-    bare = _run("query", "file", "repo-a/src", "--prefix", "--json")
+    directory = _run("query", "file", "repo-a/src/", "--prefix", "-c")
+    bare = _run("query", "file", "repo-a/src", "--prefix", "-c")
 
     assert directory.exit_code == 0, _text(directory)
-    assert [decision["id"] for decision in json.loads(directory.stdout)["decisions"]] == [
-        "repo-a-auth"
-    ]
+    dir_out = _strip_ansi(directory.stdout)
+    assert "[mementic: 0 constraints, 1 decisions | repo-a/src/]" in dir_out
+    assert "(#repo-a-auth)" in dir_out
+    assert "(#repo-a-legacy)" not in dir_out
     assert bare.exit_code == 0, _text(bare)
-    assert {decision["id"] for decision in json.loads(bare.stdout)["decisions"]} == {
-        "repo-a-auth",
-        "repo-a-legacy",
-    }
+    bare_out = _strip_ansi(bare.stdout)
+    assert "[mementic: 0 constraints, 2 decisions | repo-a/src]" in bare_out
+    assert "(#repo-a-auth)" in bare_out
+    assert "(#repo-a-legacy)" in bare_out
 
 
 @pytest.mark.parametrize(
@@ -230,12 +233,13 @@ def test_query_file_prefix_keeps_symbol_and_line_suffixes(
     target.write_text("x = 1", encoding="utf-8")
     _add_decision("Repo A Auth", "repo-a/src/auth.py")
 
-    result = _run("query", "file", query, "--prefix", "--json")
+    result = _run("query", "file", query, "--prefix", "-c")
 
     assert result.exit_code == 0, _text(result)
-    data = json.loads(result.stdout)
-    assert data["file"] == "repo-a/src/auth.py"
-    assert [decision["id"] for decision in data["decisions"]] == ["repo-a-auth"]
+    out = _strip_ansi(result.stdout)
+    assert "[mementic: 0 constraints, 1 decisions | repo-a/src/auth.py]" in out
+    assert "## Evolution of repo-a/src/auth.py" in out
+    assert "(#repo-a-auth)" in out
 
 
 def _begin_repo(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -437,10 +441,12 @@ def test_query_file_allows_unowned_outside_path(
     outside.write_text("x = 1", encoding="utf-8")
     monkeypatch.chdir(repo_a)
 
-    result = _run("query", "file", "../unowned/x.py", "--json")
+    result = _run("query", "file", "../unowned/x.py", "-c")
 
     assert result.exit_code == 0, _text(result)
-    assert json.loads(result.stdout)["file"] == outside.as_posix()
+    out = _strip_ansi(result.stdout)
+    assert f"[mementic: 0 constraints, 0 decisions | {outside.as_posix()}]" in out
+    assert f"## Evolution of {outside.as_posix()}" in out
 
 
 def test_stored_outside_path_round_trips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -468,14 +474,15 @@ def test_stored_outside_path_round_trips(tmp_path: Path, monkeypatch: pytest.Mon
         decision = store.get_decision("outside-path")
     finally:
         store.close()
-    result = _run("query", "file", "../unowned/x.py", "--json")
+    result = _run("query", "file", "../unowned/x.py", "-c")
 
     assert decision is not None
     assert decision.paths == [outside.as_posix()]
     assert result.exit_code == 0, _text(result)
-    data = json.loads(result.stdout)
-    assert data["file"] == outside.as_posix()
-    assert [entry["id"] for entry in data["decisions"]] == ["outside-path"]
+    out = _strip_ansi(result.stdout)
+    assert f"[mementic: 0 constraints, 1 decisions | {outside.as_posix()}]" in out
+    assert f"## Evolution of {outside.as_posix()}" in out
+    assert "(#outside-path)" in out
 
 
 def test_stored_outside_path_survives_its_directory_gaining_a_graph(
@@ -508,10 +515,10 @@ def test_stored_outside_path_survives_its_directory_gaining_a_graph(
 
     _begin_repo(outside, monkeypatch)
     monkeypatch.chdir(repo_a)
-    query = _run("query", "keywords", "Outside", "--json")
+    query = _run("query", "keywords", "Outside", "-c")
 
     assert query.exit_code == 0, _text(query)
-    assert "outside-path" in [entry["id"] for entry in json.loads(query.stdout)["decisions"]]
+    assert "(#outside-path" in _strip_ansi(query.stdout)
     store = MementicStore(db_path=repo_a / ".mementic" / "graph.db")
     try:
         stored = store.get_decision("outside-path")
