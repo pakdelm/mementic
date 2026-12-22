@@ -1903,11 +1903,10 @@ class TestQueryHelp:
         output = _strip_ansi(result.output)
         assert "mementic query [OPTIONS] <topic or question>" in output
         assert "mementic query COMMAND [ARGS]..." in output
-        command_usage_line = next(
-            line for line in output.splitlines() if "COMMAND [ARGS]..." in line
-        )
-        assert "[TERMS]..." not in command_usage_line
-        assert "terms" in output
+        assert "[TERMS]..." not in output
+        arguments_section = output.split("Arguments", maxsplit=1)[1].split("Options", maxsplit=1)[0]
+        assert "terms" in arguments_section
+        assert "<topic or question>" in arguments_section
         assert re.search(r"(?<!\S)--compact(?!\S)", output)
         assert re.search(r"(?<!\S)-c(?!\S)", output)
         assert "--help" in output
@@ -1917,6 +1916,22 @@ class TestQueryHelp:
             assert re.search(rf"(?m)^[│|\s]+{re.escape(subcommand)}\s+", commands_section)
         for hidden in ("_query", "keywords", "search"):
             assert hidden not in output
+
+    def test_query_unknown_option_error_uses_topic_metavar_without_leaking_internal_command(
+        self,
+    ) -> None:
+        """Unknown-option errors use ``<topic or question>`` and hide ``_query``/``[TERMS]...``."""
+        result = runner.invoke(
+            app, ["query", "--bogus", "x"], prog_name="mementic", env=self._HELP_ENV
+        )
+
+        assert result.exit_code == 2
+        output = _strip_ansi(result.output)
+        usage_line = next(line for line in output.splitlines() if line.startswith("Usage: "))
+        assert "mementic query [OPTIONS]" in usage_line
+        assert "<topic or question>" in usage_line
+        assert "_query" not in output
+        assert "[TERMS]..." not in output
 
     def test_query_no_args_exits_cleanly_without_leaking_internal_command(self) -> None:
         """Bare ``mementic query`` exits 2 with both usage lines and never leaks ``_query``."""

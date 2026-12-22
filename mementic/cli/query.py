@@ -40,7 +40,8 @@ _COL_DESCRIPTION: str = "Description"
 _COL_RATIONALE: str = "Rationale"
 
 _USAGE_PREFIX: str = "Usage: "
-_FREE_TEXT_USAGE_ARGS: str = "[OPTIONS] <topic or question>"
+_FREE_TEXT_METAVAR: str = "<topic or question>"
+_FREE_TEXT_USAGE_ARGS: str = f"[OPTIONS] {_FREE_TEXT_METAVAR}"
 
 
 class _DefaultQueryContext(typer.Context):
@@ -277,7 +278,9 @@ def _run_query(
 @query_app.command(name="_query", hidden=True, cls=_DefaultQueryCommand)
 def _query(
     terms: list[str] | None = typer.Argument(
-        None, help="Search terms or natural-language question (e.g. 'how do we handle auth')"
+        None,
+        metavar=_FREE_TEXT_METAVAR,
+        help="Search terms or natural-language question (e.g. 'how do we handle auth')",
     ),
     compact: bool = typer.Option(
         False,
@@ -289,7 +292,8 @@ def _query(
     """Search constraints and decisions by natural-language question or keywords."""
     if not terms:
         typer.echo(
-            "Error: Missing search terms. Usage: mementic query [-c/--compact] <topic or question>",
+            "Error: Missing search terms. "
+            f"Usage: mementic query [-c/--compact] {_FREE_TEXT_METAVAR}",
             err=True,
         )
         raise typer.Exit(code=2)

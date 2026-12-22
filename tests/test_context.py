@@ -583,13 +583,18 @@ class TestFormatMergedHistory:
             max_tokens=9999,
         )
 
-        expected_bound = truncate_entity_list(paths)
-        expected_matched = ", ".join(paths)
-        expected_line = (
-            f"- Wide rule (#c-wide, bound: {expected_bound}) (matched: {expected_matched})"
+        rendered_line = next(
+            line for line in output.splitlines() if line.startswith("- Wide rule (#c-wide, ")
         )
-        assert expected_line in output
-        assert "..." not in expected_matched
+        rendered_prefix, matched_suffix = rendered_line.split(" (matched: ", maxsplit=1)
+        rendered_matched = matched_suffix.removesuffix(")")
+        expected_bound = truncate_entity_list(paths)
+
+        assert rendered_prefix == f"- Wide rule (#c-wide, bound: {expected_bound})"
+        assert "..." in rendered_prefix
+        assert matched_suffix.endswith(")")
+        assert "..." not in rendered_matched
+        assert rendered_matched == ", ".join(paths)
 
 
 class TestCompactConstraintLine:
