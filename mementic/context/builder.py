@@ -184,7 +184,7 @@ def _render_keyword_section(
     noun: str,
 ) -> list[str]:
     """Render one keyword-path section with honest accounting markers."""
-    lines = ["", heading]
+    lines = [heading]
     if matched == 0:
         if total_in == 0:
             lines.append("_None_")
@@ -293,13 +293,10 @@ def build_context_pack(
     if keywords:
         search_result = search_entries(decisions, constraints, keywords)
         normalized_terms = search_result.normalized_terms
-        display_terms = normalized_terms or keywords
-        kw_summary = ", ".join(display_terms)
 
         if search_result.all_stop_words:
-            header = f"## Architectural Context for: [{kw_summary}] - shown 0 of 0 matched"
             return ContextPackResult(
-                text="\n".join([header, "", _ALL_STOP_WORDS_HINT]),
+                text=_ALL_STOP_WORDS_HINT,
                 stats=stats,
                 constraints=[],
                 decisions=[],
@@ -325,21 +322,14 @@ def build_context_pack(
         stats.matched_decisions = len(ranked_d)
         stats.shown_decisions = len(selected_d)
 
-        header = f"## Architectural Context for: [{kw_summary}]"
-        total_shown = stats.shown_constraints + stats.shown_decisions
-        total_matched = stats.matched_constraints + stats.matched_decisions
-        header += f" - shown {total_shown} of {total_matched} matched"
-
-        lines = [header]
-        lines.extend(
-            _render_keyword_section(
-                "### Constraints (MUST follow)",
-                len(constraints),
-                stats.matched_constraints,
-                [_compact_constraint_line(c, path_exists=exists) for c in selected_c],
-                "constraints",
-            )
+        lines = _render_keyword_section(
+            "### Constraints (MUST follow)",
+            len(constraints),
+            stats.matched_constraints,
+            [_compact_constraint_line(c, path_exists=exists) for c in selected_c],
+            "constraints",
         )
+        lines.append("")
         lines.extend(
             _render_keyword_section(
                 "### Relevant Decisions",

@@ -30,6 +30,7 @@ from mementic.context import (
     rank_and_truncate,
 )
 from mementic.context.builder import (
+    _ALL_STOP_WORDS_HINT,
     _compact_constraint_line,
     _compact_decision_line,
     _format_bound_paths,
@@ -1231,7 +1232,7 @@ class TestIdfOrderingProperties:
         assert result.stats.matched_constraints == 3
         assert result.stats.shown_constraints >= min(3, len(constraints))
         assert "#c-0" in result.text
-        assert "- shown 3 of 3 matched" in result.text
+        assert "## Architectural Context" not in result.text
         assert "matched your keywords" not in result.text
 
     def test_gate_excludes_zero_score_entries(self) -> None:
@@ -1346,9 +1347,8 @@ class TestFormatContextPackKeywordRanking:
         assert result.all_stop_words is False
         assert result.normalized_terms == ["decide", "caching"]
         assert [d.id for d in result.decisions] == ["d-cache"]
-        assert (
-            "## Architectural Context for: [decide, caching] - shown 1 of 1 matched" in result.text
-        )
+        assert "## Architectural Context" not in result.text
+        assert result.text.startswith("### Constraints (MUST follow)\n")
         assert (
             "- [2024-01-01] Cache responses in memory: Avoid repeated disk reads (#d-cache)"
             in result.text
@@ -1730,16 +1730,18 @@ class TestPackSurface:
             keywords=["argon2"],
         )
 
-    def test_header_shows_shown_of_matched(self) -> None:
+    def test_stats_show_shown_of_matched(self) -> None:
         result = self._keyword_pack(budget=9999)
-        text = str(result.text)
-        assert "shown 5 of 5 matched" in text
+        assert "## Architectural Context" not in result.text
+        assert result.stats.shown_constraints == 5
+        assert result.stats.matched_constraints == 5
 
-    def test_header_reflects_truncation(self) -> None:
+    def test_stats_reflect_truncation(self) -> None:
         result = self._keyword_pack(budget=40)
-        text = str(result.text)
         # Each constraint line is 15 tokens; budget=40 fits 2 without a forced floor.
-        assert "- shown 2 of 5 matched" in text
+        assert "## Architectural Context" not in result.text
+        assert result.stats.shown_constraints == 2
+        assert result.stats.matched_constraints == 5
 
     def test_truncation_marker_when_items_cut(self) -> None:
         result = self._keyword_pack(budget=40)
@@ -1846,7 +1848,7 @@ class TestTruncateFloorAndBackfill:
         assert result.constraints == []
         assert result.stats.matched_constraints == 1
         assert result.stats.shown_constraints == 0
-        assert "- shown 0 of 1 matched" in str(result.text)
+        assert "## Architectural Context" not in str(result.text)
         assert "+1 more below threshold" in str(result.text)
 
     def test_backfill_continues_past_overlong_ranked_line(self) -> None:
@@ -2712,3 +2714,52 @@ class TestMissingPathDownRanking:
         assert result.stats.matched_decisions == 2
         assert result.stats.shown_decisions == 1
         assert "+1 more below threshold" in result.text
+
+
+class TestKeywordHeader:
+    """Tests for keyword-pack header omission."""
+
+    def test_keyword_pack_omits_redundant_header(self) -> None:
+        decisions = [
+            make_decision(id="d-1", title="Argon2 auth", rationale="Use argon2id"),
+            make_decision(id="d-other", title="Other topic", rationale="Unrelated"),
+        ]
+        constraints = [
+            make_constraint(id="c-1", description="Enforce argon2 hashing"),
+            make_constraint(id="c-other", description="Unrelated rule"),
+        ]
+        result = build_context_pack(
+            decisions,
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+        )
+        assert "## Architectural Context" not in result.text
+        assert result.text.startswith("### Constraints (MUST follow)\n")
+        assert "\n\n### Relevant Decisions\n" in result.text
+
+    def test_all_stop_words_emits_only_hint(self) -> None:
+        decisions = [make_decision(id="d-1", title="Use async", rationale="Better performance")]
+        constraints = [make_constraint(id="c-1", description="All I/O must be async")]
+        result = build_context_pack(
+            decisions,
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["what", "is", "the", "of"],
+        )
+        assert result.all_stop_words is True
+        assert result.text == _ALL_STOP_WORDS_HINT
+
+    def test_recency_fallback_keeps_heading(self) -> None:
+        decisions = [make_decision(id="d-1", title="Use async", rationale="Better performance")]
+        constraints = [make_constraint(id="c-1", description="All I/O must be async")]
+        result = build_context_pack(
+            decisions,
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=None,
+        )
+        assert result.text.startswith("## Architectural Context\n")
