@@ -5,19 +5,22 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol, TypeVar
 
 from mementic.context.ranking import (
     rank_and_truncate,
     truncate_ranked,
 )
-from mementic.context.search import search_entries
+from mementic.context.search import _SCORE_TIE_DECIMALS, search_entries
 from mementic.models import Constraint, Decision
 from mementic.text import MAX_ENTITY_LIST_CHARS, truncate_entity_list
 
 PathExists = Callable[[str], bool]
+EntryT_co = TypeVar("EntryT_co", bound="Constraint | Decision", covariant=True)
 
 CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS: int = 500
 CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS: int = 500
+MISSING_PATHS_RANK_FLOOR: float = 0.5
 
 _MISSING_SUFFIX: str = " (missing)"
 _TRUNCATION_HINT: str = "refine keywords"
@@ -34,6 +37,49 @@ def _path_checker(base_dir: str | Path) -> PathExists:
         return (base / path).exists()
 
     return exists
+
+
+class _RankedMatch(Protocol[EntryT_co]):
+    """Structural interface for BM25 match objects carrying an entry and score."""
+
+    @property
+    def entry(self) -> EntryT_co: ...
+
+    @property
+    def score(self) -> float: ...
+
+
+def _decision_liveness_factor(paths: Sequence[str], path_exists: PathExists | None) -> float:
+    """Return a graduated path-liveness multiplier in ``[MISSING_PATHS_RANK_FLOOR, 1.0]``."""
+    if path_exists is None or not paths:
+        return 1.0
+    present = sum(1 for path in paths if path_exists(path))
+    return MISSING_PATHS_RANK_FLOOR + (1.0 - MISSING_PATHS_RANK_FLOOR) * (present / len(paths))
+
+
+def _constraint_liveness_factor(paths: Sequence[str], path_exists: PathExists | None) -> float:
+    """Return ``MISSING_PATHS_RANK_FLOOR`` only when all bound paths are missing."""
+    if path_exists is None or not paths or any(path_exists(path) for path in paths):
+        return 1.0
+    return MISSING_PATHS_RANK_FLOOR
+
+
+def _rerank_by_path_liveness(
+    matches: Sequence[_RankedMatch[EntryT_co]],
+    *,
+    factor_fn: Callable[[Sequence[str], PathExists | None], float],
+    path_exists: PathExists | None,
+) -> list[tuple[EntryT_co, float]]:
+    """Scale BM25 match scores by path liveness and re-sort deterministically."""
+    if path_exists is None:
+        return [(match.entry, match.score) for match in matches]
+    reranked = [
+        (match.entry, match.score * factor_fn(match.entry.paths, path_exists)) for match in matches
+    ]
+    reranked.sort(key=lambda pair: pair[0].id)
+    reranked.sort(key=lambda pair: pair[0].created_at, reverse=True)
+    reranked.sort(key=lambda pair: round(pair[1], _SCORE_TIE_DECIMALS), reverse=True)
+    return reranked
 
 
 def _select_visible_paths(paths: list[str], max_chars: int) -> tuple[list[str], bool]:
@@ -254,8 +300,16 @@ def build_context_pack(
                 all_stop_words=True,
             )
 
-        ranked_c = [(match.entry, match.score) for match in search_result.constraints]
-        ranked_d = [(match.entry, match.score) for match in search_result.decisions]
+        ranked_c = _rerank_by_path_liveness(
+            search_result.constraints,
+            factor_fn=_constraint_liveness_factor,
+            path_exists=exists,
+        )
+        ranked_d = _rerank_by_path_liveness(
+            search_result.decisions,
+            factor_fn=_decision_liveness_factor,
+            path_exists=exists,
+        )
         selected_c = truncate_ranked(ranked_c, max_constraint_tokens, _compact_constraint_line)
         selected_d = truncate_ranked(ranked_d, max_decision_tokens, _compact_decision_line)
 

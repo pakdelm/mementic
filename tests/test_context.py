@@ -16,7 +16,10 @@ from mementic.context import (
     FIELD_WEIGHT_DESCRIPTION,
     FIELD_WEIGHT_RATIONALE,
     FIELD_WEIGHT_TITLE,
+    ConstraintMatch,
     ContextPackResult,
+    DecisionMatch,
+    SearchResult,
     build_context_pack,
     document_frequencies,
     format_constraint_line,
@@ -2024,3 +2027,560 @@ class TestMissingPathAnnotation:
         )
         assert "bound: never/checked/without/anchor.py)" in result.text
         assert "(missing)" not in result.text
+
+
+class TestMissingPathDownRanking:
+    def test_decision_graduated_liveness_order(self) -> None:
+        shared_title = "Argon2 session policy"
+        shared_rationale = "Use argon2 for session token hashing"
+        decisions = [
+            make_decision(
+                id="d-all-missing",
+                title=shared_title,
+                rationale=shared_rationale,
+                ts="2025-05-01T00:00:00Z",
+                paths=["dead1.py", "dead2.py"],
+            ),
+            make_decision(
+                id="d-one-third",
+                title=shared_title,
+                rationale=shared_rationale,
+                ts="2025-04-01T00:00:00Z",
+                paths=["live1.py", "dead1.py", "dead2.py"],
+            ),
+            make_decision(
+                id="d-two-thirds",
+                title=shared_title,
+                rationale=shared_rationale,
+                ts="2025-03-01T00:00:00Z",
+                paths=["live1.py", "live2.py", "dead1.py"],
+            ),
+            make_decision(
+                id="d-all-present",
+                title=shared_title,
+                rationale=shared_rationale,
+                ts="2025-02-01T00:00:00Z",
+                paths=["live1.py", "live2.py"],
+            ),
+            make_decision(
+                id="d-pathless",
+                title=shared_title,
+                rationale=shared_rationale,
+                ts="2025-01-01T00:00:00Z",
+                paths=[],
+            ),
+        ]
+        live = {"live1.py", "live2.py"}
+        result = build_context_pack(
+            decisions,
+            [],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+            path_exists=lambda p: p in live,
+        )
+        assert [item.id for item in result.decisions] == [
+            "d-all-present",
+            "d-pathless",
+            "d-two-thirds",
+            "d-one-third",
+            "d-all-missing",
+        ]
+
+    def test_constraint_partial_missing_not_penalized_all_missing_downranked(self) -> None:
+        shared_desc = "Enforce argon2 hashing everywhere"
+        constraints = [
+            make_constraint(
+                id="c-all-missing",
+                description=shared_desc,
+                ts="2025-04-01T00:00:00Z",
+                paths=["dead1.py", "dead2.py"],
+            ),
+            make_constraint(
+                id="c-partial",
+                description=shared_desc,
+                ts="2025-03-01T00:00:00Z",
+                paths=["live.py", "dead1.py"],
+            ),
+            make_constraint(
+                id="c-all-present",
+                description=shared_desc,
+                ts="2025-02-01T00:00:00Z",
+                paths=["live.py"],
+            ),
+            make_constraint(
+                id="c-pathless",
+                description=shared_desc,
+                ts="2025-01-01T00:00:00Z",
+                paths=[],
+            ),
+        ]
+        result = build_context_pack(
+            [],
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+            path_exists=lambda p: p == "live.py",
+        )
+        assert [item.id for item in result.constraints] == [
+            "c-partial",
+            "c-all-present",
+            "c-pathless",
+            "c-all-missing",
+        ]
+
+    def test_all_missing_entries_retained_with_annotations(self) -> None:
+        decision = make_decision(
+            id="d-only-missing",
+            title="Argon2 cache",
+            rationale="Legacy module",
+            paths=["gone_d.py"],
+        )
+        constraint = make_constraint(
+            id="c-only-missing",
+            description="Require argon2 salt",
+            paths=["gone_c.py"],
+        )
+        result = build_context_pack(
+            [decision],
+            [constraint],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+            path_exists=lambda _p: False,
+        )
+        assert [item.id for item in result.constraints] == ["c-only-missing"]
+        assert [item.id for item in result.decisions] == ["d-only-missing"]
+        assert "bound: gone_c.py (missing)" in result.text
+        assert "affects: gone_d.py (missing)" in result.text
+
+    def test_no_liveness_anchor_preserves_bm25_order(self) -> None:
+        decisions = [
+            make_decision(
+                id="d-missing",
+                title="Argon2 key",
+                rationale="Hash keys",
+                ts="2025-03-01T00:00:00Z",
+                paths=["dead.py"],
+            ),
+            make_decision(
+                id="d-live",
+                title="Argon2 key",
+                rationale="Hash keys",
+                ts="2025-01-01T00:00:00Z",
+                paths=["live.py"],
+            ),
+        ]
+        constraints = [
+            make_constraint(
+                id="c-missing",
+                description="Use argon2",
+                ts="2025-03-01T00:00:00Z",
+                paths=["dead.py"],
+            ),
+            make_constraint(
+                id="c-live",
+                description="Use argon2",
+                ts="2025-01-01T00:00:00Z",
+                paths=["live.py"],
+            ),
+        ]
+        result = build_context_pack(
+            decisions,
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+        )
+        assert [item.id for item in result.decisions] == ["d-missing", "d-live"]
+        assert [item.id for item in result.constraints] == ["c-missing", "c-live"]
+        assert "(missing)" not in result.text
+
+    def test_nine_decimal_rounding_preserves_recency_and_id_tiebreak(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        d_a = make_decision(
+            id="d-a",
+            title="Argon2 tie",
+            rationale="Older all-missing",
+            ts="2024-01-01T00:00:00Z",
+            paths=["dead.py"],
+        )
+        d_b = make_decision(
+            id="d-b",
+            title="Argon2 tie",
+            rationale="Newer live b",
+            ts="2025-01-01T00:00:00Z",
+            paths=["live.py"],
+        )
+        d_c = make_decision(
+            id="d-c",
+            title="Argon2 tie",
+            rationale="Newer live c",
+            ts="2025-01-01T00:00:00Z",
+            paths=["live.py"],
+        )
+        fake_search = SearchResult(
+            constraints=[],
+            decisions=[
+                DecisionMatch(entry=d_a, score=2.0000000008),
+                DecisionMatch(entry=d_c, score=1.0000000002),
+                DecisionMatch(entry=d_b, score=1.0000000001),
+            ],
+            normalized_terms=["argon2"],
+            all_stop_words=False,
+        )
+        monkeypatch.setattr(
+            mementic.context.builder, "search_entries", lambda *_a, **_kw: fake_search
+        )
+
+        result = build_context_pack(
+            [d_a, d_b, d_c],
+            [],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+            path_exists=lambda p: p == "live.py",
+        )
+        assert [item.id for item in result.decisions] == ["d-b", "d-c", "d-a"]
+
+    def test_recency_fallback_does_not_downrank_missing_paths(self) -> None:
+        decisions = [
+            make_decision(
+                id="d-missing",
+                title="Old missing",
+                rationale="Gone",
+                ts="2025-03-01T00:00:00Z",
+                paths=["dead.py"],
+            ),
+            make_decision(
+                id="d-live",
+                title="Older live",
+                rationale="Present",
+                ts="2025-01-01T00:00:00Z",
+                paths=["live.py"],
+            ),
+        ]
+        constraints = [
+            make_constraint(
+                id="c-missing",
+                description="Missing rule",
+                ts="2025-03-01T00:00:00Z",
+                paths=["dead.py"],
+            ),
+            make_constraint(
+                id="c-live",
+                description="Live rule",
+                ts="2025-01-01T00:00:00Z",
+                paths=["live.py"],
+            ),
+        ]
+        result = build_context_pack(
+            decisions,
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=None,
+            path_exists=lambda p: p == "live.py",
+        )
+        assert [item.id for item in result.decisions] == ["d-missing", "d-live"]
+        assert [item.id for item in result.constraints] == ["c-missing", "c-live"]
+        assert "affects: dead.py (missing)" in result.text
+        assert "bound: dead.py (missing)" in result.text
+
+    def test_keyword_probing_inspects_all_candidate_paths_only_and_uses_cache(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "hidden_live.py").write_text("ok = True", encoding="utf-8")
+        project_paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
+
+        entity_path_calls: list[str] = []
+        original_entity_path = ProjectPaths.entity_path
+
+        def tracked_entity_path(self_paths: ProjectPaths, stored: str) -> Path:
+            entity_path_calls.append(stored)
+            return original_entity_path(self_paths, stored)
+
+        monkeypatch.setattr(ProjectPaths, "entity_path", tracked_entity_path)
+
+        probed_via_predicate: list[str] = []
+
+        def tracked_exists(stored: str) -> bool:
+            probed_via_predicate.append(stored)
+            return project_paths.entity_exists(stored)
+
+        long_missing = "src/" + "truncated_padding_" * 5 + ".py"
+        c_candidate = make_constraint(
+            id="c-candidate",
+            description="argon2 rule",
+            ts="2024-01-01T00:00:00Z",
+            paths=["src/gone_shared.py", long_missing, "src/hidden_live.py"],
+        )
+        c_all_missing = make_constraint(
+            id="c-all-missing",
+            description="argon2 rule",
+            ts="2025-01-01T00:00:00Z",
+            paths=["src/gone_only.py"],
+        )
+        c_unmatched = make_constraint(
+            id="c-unmatched",
+            description="unrelated topic",
+            ts="2025-02-01T00:00:00Z",
+            paths=["src/unmatched_never_probed.py"],
+        )
+        d_candidate = make_decision(
+            id="d-candidate",
+            title="argon2 design",
+            rationale="Hash tokens",
+            ts="2024-01-01T00:00:00Z",
+            paths=["src/gone_shared.py", long_missing, "src/hidden_live.py"],
+        )
+        d_all_missing = make_decision(
+            id="d-all-missing",
+            title="argon2 design",
+            rationale="Hash tokens",
+            ts="2025-01-01T00:00:00Z",
+            paths=["src/gone_only.py"],
+        )
+        d_unmatched = make_decision(
+            id="d-unmatched",
+            title="unrelated design",
+            rationale="Other topic",
+            ts="2025-02-01T00:00:00Z",
+            paths=["src/unmatched_never_probed.py"],
+        )
+
+        result = build_context_pack(
+            [d_unmatched, d_all_missing, d_candidate],
+            [c_unmatched, c_all_missing, c_candidate],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+            path_exists=tracked_exists,
+        )
+
+        assert [item.id for item in result.constraints] == ["c-candidate", "c-all-missing"]
+        assert [item.id for item in result.decisions] == ["d-candidate", "d-all-missing"]
+        assert "src/unmatched_never_probed.py" not in probed_via_predicate
+        assert "src/hidden_live.py" in probed_via_predicate
+        assert probed_via_predicate.count("src/gone_shared.py") >= 3
+        assert entity_path_calls.count("src/gone_shared.py") == 1
+        assert entity_path_calls.count("src/hidden_live.py") == 1
+
+    @pytest.mark.parametrize(
+        ("entry_kind", "missing_raw_score", "expected_first"),
+        [
+            ("decision", 1.98, "live"),
+            ("decision", 2.02, "missing"),
+            ("constraint", 1.98, "live"),
+            ("constraint", 2.02, "missing"),
+        ],
+    )
+    def test_all_missing_rank_floor_bracket(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        entry_kind: str,
+        missing_raw_score: float,
+        expected_first: str,
+    ) -> None:
+        if entry_kind == "decision":
+            d_live = make_decision(id="live", title="Argon2", rationale="Live", paths=["live.py"])
+            d_missing = make_decision(
+                id="missing", title="Argon2", rationale="Dead", paths=["dead.py"]
+            )
+            fake_search = SearchResult(
+                constraints=[],
+                decisions=[
+                    DecisionMatch(entry=d_missing, score=missing_raw_score),
+                    DecisionMatch(entry=d_live, score=1.0),
+                ],
+                normalized_terms=["argon2"],
+                all_stop_words=False,
+            )
+            decisions, constraints = [d_live, d_missing], []
+        else:
+            c_live = make_constraint(id="live", description="Argon2 rule", paths=["live.py"])
+            c_missing = make_constraint(id="missing", description="Argon2 rule", paths=["dead.py"])
+            fake_search = SearchResult(
+                constraints=[
+                    ConstraintMatch(entry=c_missing, score=missing_raw_score),
+                    ConstraintMatch(entry=c_live, score=1.0),
+                ],
+                decisions=[],
+                normalized_terms=["argon2"],
+                all_stop_words=False,
+            )
+            decisions, constraints = [], [c_live, c_missing]
+
+        monkeypatch.setattr(
+            mementic.context.builder, "search_entries", lambda *_a, **_kw: fake_search
+        )
+        result = build_context_pack(
+            decisions,
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+            path_exists=lambda p: p == "live.py",
+        )
+        ranked = result.decisions if entry_kind == "decision" else result.constraints
+        assert ranked[0].id == expected_first
+
+    @pytest.mark.parametrize(
+        ("live_score", "expected_first"),
+        [
+            (0.74, "d-half"),
+            (0.76, "d-live"),
+        ],
+    )
+    def test_decision_half_missing_linear_factor_bracket(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        live_score: float,
+        expected_first: str,
+    ) -> None:
+        d_half = make_decision(
+            id="d-half",
+            title="Argon2",
+            rationale="Half missing",
+            paths=["live.py", "dead.py"],
+        )
+        d_live = make_decision(
+            id="d-live",
+            title="Argon2",
+            rationale="All live",
+            paths=["live.py"],
+        )
+        fake_search = SearchResult(
+            constraints=[],
+            decisions=[
+                DecisionMatch(entry=d_half, score=1.0),
+                DecisionMatch(entry=d_live, score=live_score),
+            ],
+            normalized_terms=["argon2"],
+            all_stop_words=False,
+        )
+        monkeypatch.setattr(
+            mementic.context.builder, "search_entries", lambda *_a, **_kw: fake_search
+        )
+        result = build_context_pack(
+            [d_half, d_live],
+            [],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+            path_exists=lambda p: p == "live.py",
+        )
+        assert result.decisions[0].id == expected_first
+
+    def test_keyword_mode_with_base_dir_downranks_missing_entries(self, tmp_path: Path) -> None:
+        (tmp_path / "live.py").write_text("ok = True", encoding="utf-8")
+        decisions = [
+            make_decision(
+                id="d-missing",
+                title="Argon2 auth",
+                rationale="Token hashing",
+                ts="2025-03-01T00:00:00Z",
+                paths=["dead.py"],
+            ),
+            make_decision(
+                id="d-live",
+                title="Argon2 auth",
+                rationale="Token hashing",
+                ts="2025-01-01T00:00:00Z",
+                paths=["live.py"],
+            ),
+        ]
+        constraints = [
+            make_constraint(
+                id="c-missing",
+                description="Enforce argon2 hashing",
+                ts="2025-03-01T00:00:00Z",
+                paths=["dead.py"],
+            ),
+            make_constraint(
+                id="c-live",
+                description="Enforce argon2 hashing",
+                ts="2025-01-01T00:00:00Z",
+                paths=["live.py"],
+            ),
+        ]
+        result = build_context_pack(
+            decisions,
+            constraints,
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=["argon2"],
+            base_dir=tmp_path,
+        )
+        assert [item.id for item in result.decisions] == ["d-live", "d-missing"]
+        assert [item.id for item in result.constraints] == ["c-live", "c-missing"]
+        assert "affects: dead.py (missing)" in result.text
+        assert "bound: dead.py (missing)" in result.text
+
+    def test_tight_token_budget_keeps_live_entry_over_downranked_missing(self) -> None:
+        d_dead = make_decision(
+            id="d-dead",
+            title="Argon2 auth",
+            rationale="Token hashing",
+            ts="2025-03-01T00:00:00Z",
+            paths=["dead.py"],
+        )
+        d_live = make_decision(
+            id="d-live",
+            title="Argon2 auth",
+            rationale="Token hashing",
+            ts="2025-01-01T00:00:00Z",
+            paths=["live.py"],
+        )
+        c_dead = make_constraint(
+            id="c-dead",
+            description="Enforce argon2 hashing",
+            ts="2025-03-01T00:00:00Z",
+            paths=["dead.py"],
+        )
+        c_live = make_constraint(
+            id="c-live",
+            description="Enforce argon2 hashing",
+            ts="2025-01-01T00:00:00Z",
+            paths=["live.py"],
+        )
+        c_live_tokens = estimate_tokens(_compact_constraint_line(c_live))
+        c_dead_tokens = estimate_tokens(_compact_constraint_line(c_dead))
+        d_live_tokens = estimate_tokens(_compact_decision_line(d_live))
+        d_dead_tokens = estimate_tokens(_compact_decision_line(d_dead))
+        budget_c = max(c_live_tokens, c_dead_tokens)
+        budget_d = max(d_live_tokens, d_dead_tokens)
+        assert budget_c < c_live_tokens + c_dead_tokens
+        assert budget_d < d_live_tokens + d_dead_tokens
+
+        without_liveness = build_context_pack(
+            [d_dead, d_live],
+            [c_dead, c_live],
+            max_constraint_tokens=budget_c,
+            max_decision_tokens=budget_d,
+            keywords=["argon2"],
+        )
+        assert [item.id for item in without_liveness.constraints] == ["c-dead"]
+        assert [item.id for item in without_liveness.decisions] == ["d-dead"]
+
+        result = build_context_pack(
+            [d_dead, d_live],
+            [c_dead, c_live],
+            max_constraint_tokens=budget_c,
+            max_decision_tokens=budget_d,
+            keywords=["argon2"],
+            path_exists=lambda p: p == "live.py",
+        )
+        assert [item.id for item in result.constraints] == ["c-live"]
+        assert [item.id for item in result.decisions] == ["d-live"]
+        assert result.stats.matched_constraints == 2
+        assert result.stats.shown_constraints == 1
+        assert result.stats.matched_decisions == 2
+        assert result.stats.shown_decisions == 1
+        assert "+1 more below threshold" in result.text
