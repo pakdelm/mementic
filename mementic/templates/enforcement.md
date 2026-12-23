@@ -22,7 +22,7 @@ ops commands, meta discussion) need no query.
 2. **Validate & check.** Do not write code that violates an active constraint.
    Cite every entity you apply or reject as `[mementic: <id>]`. Before you
    report a change done, run `mementic check --base origin/main` (or the
-   branch's base ref): it lists the live rules the diff touches, and
+   branch's base ref): it lists the live rules for this diff, and
    does not verify the change.
 3. **Record inline.** When you make a decision or establish a rule, run
    `mementic add decision TITLE -r "..."` or

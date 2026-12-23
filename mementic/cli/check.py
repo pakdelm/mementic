@@ -26,7 +26,7 @@ _DISCLAIMER: str = "Lists the live rules for this diff. It does not verify the c
 _EMPTY_MATCHES: str = "No live rules apply to this diff."
 _PANEL_TITLE_FORMAT: str = "Rules for this diff ({count})"
 _OVERFLOW_NOTE_FORMAT: str = (
-    "+{omitted} older global {noun} not shown. Run 'mementic query <topic>' to find {pronoun}."
+    "+{omitted} older global {noun} not shown. Run 'mementic query <topic>' to find them."
 )
 _COL_RULE: str = "Rule"
 _COL_ID: str = "ID"
@@ -102,15 +102,8 @@ def _changed_files_cell(matched: list[str], labels: dict[str, str]) -> str:
     the old and new path, so labels are deduplicated while keeping their
     first-seen order.
     """
-    rendered = (labels.get(path, path) for path in matched)
+    rendered = (escape(labels.get(path, path)) for path in matched)
     return ", ".join(dict.fromkeys(rendered))
-
-
-def _overflow_note(omitted: int) -> str:
-    """Format the dim overflow note shown when older pathless rules are omitted."""
-    noun = "rule" if omitted == 1 else "rules"
-    pronoun = "it" if omitted == 1 else "them"
-    return _OVERFLOW_NOTE_FORMAT.format(omitted=omitted, noun=noun, pronoun=pronoun)
 
 
 def _sort_pathless_newest_first(constraints: list[Constraint]) -> list[Constraint]:
@@ -127,11 +120,15 @@ def _constraint_row(
     decisions: bool,
     decision_titles: dict[str, str],
 ) -> list[str]:
-    """Build one table row for a path-bound or pathless constraint."""
+    """Build one table row for a path-bound or pathless constraint.
+
+    ``scope`` must already be escaped for Rich markup; ``description``,
+    ``id``, and the enforcing decision label are escaped here.
+    """
     row = [
         escape(constraint.description),
         escape(constraint.id),
-        escape(scope),
+        scope,
     ]
     if decisions:
         row.append(escape(decision_titles.get(constraint.enforced_by, constraint.enforced_by)))
@@ -244,7 +241,8 @@ def check(
 
     panel_title = _PANEL_TITLE_FORMAT.format(count=total_shown)
     if omitted_pathless > 0:
-        overflow_note = _overflow_note(omitted_pathless)
+        noun = "rule" if omitted_pathless == 1 else "rules"
+        overflow_note = _OVERFLOW_NOTE_FORMAT.format(omitted=omitted_pathless, noun=noun)
         console.print(
             panel(
                 check_table,
