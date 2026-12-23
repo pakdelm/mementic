@@ -26,11 +26,8 @@ If the mode is unclear, ask once. Do not ask again after launch.
 
 ## Ground yourself first
 
-Run `uv run mementic query keywords --compact <5-12 narrow terms>` and echo the
-`[mementic: ...]` line. Before reading a file, run
-`uv run mementic query file <path> --compact`. Cite every constraint you apply as
-`[mementic: <id>]`. Record `MAIN` = `git rev-parse --show-toplevel`; mementic
-commands always run with `workdir: MAIN`.
+Record `MAIN` = `git rev-parse --show-toplevel` (canonical checkout; never edit it
+during an autonomous run). Read the spec in full before planning or implementing.
 
 ## Ensure the ticket graph
 
@@ -70,16 +67,15 @@ whose blockers are done. Keep working the frontier.
 
 ```
 Spec: .agents/specs/<NN>_<slug>.md
-MAIN (mementic workdir only, never edit): <path>
+MAIN (canonical checkout, never edit): <path>
 Start ref: origin/main
 PR base: main
 Worktree name: spec-<NN>-<slug>
 Branch: spec/<NN>-<slug>
 Plan (from planner, verbatim): <paste, or "no plan; run planner first">
 Other specs in flight: none
-Known decisions: [mementic: <id>] ...
-Mode: autonomous. Never ask the user. Resolve ambiguity yourself, record it,
-flag it under Assumptions in the PR.
+Mode: autonomous. Never ask the user. Resolve ambiguity yourself, flag it under
+Assumptions in the PR.
 Report "PR_OPEN: <url>" as soon as the PR exists, and "FINAL: ..." at the end.
 ```
 
@@ -105,13 +101,8 @@ from this skill.
 - Start every subagent with a fresh context window and communicate through
   pointers: spec path, plan path, ticket ID, commits. Do not paste context the
   subagent can read.
-- `spec-lead` is the single writer of mementic decisions for its spec. In
-  interactive mode, record durable decisions yourself with
-  `uv run mementic add decision`.
 - Never rebase, force-push, or merge a PR. Update branches with merge commits.
-  `[mementic: autonomous-spec-agents-must-never]`
-- Never edit files in `MAIN` during an autonomous run; it is only the workdir for
-  mementic commands. `[mementic: agents-working-in-a-git-worktree-must]`
+- Never edit files in `MAIN` during an autonomous run.
 - Commit only on `spec/*` branches in autonomous runs; never on `main`.
 - Run all four gates before a PR. A red gate means a draft PR, not a ready one.
 - Clean up worktrees only after the PR is merged or the user asks. Spec-lead keeps
@@ -123,10 +114,9 @@ from this skill.
 Mode: interactive | autonomous-single | batch
 Spec: .agents/specs/<NN>_<slug>.md
 Plan: .agents/specs/<NN>_<slug>.plan.md | none
-[mementic: ...]
 PR: <url or none>
 ACs: <proven>/<total>
-Assumptions: <ids or none>
+Assumptions: <summary or none>
 Open items: <list or none>
 Worktree: <path or none>
 ```

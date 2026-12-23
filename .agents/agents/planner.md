@@ -21,17 +21,14 @@ reviewers, and the orchestrator's conflict analysis, so be concrete and complete
 ## Workspace
 
 Your brief names a directory to read (`MAIN` or a worktree `WT`) and a ref. Read code from
-that directory only. Run mementic commands with `workdir: MAIN`. Never modify any file.
+that directory only. Never modify any file.
 
 ## Workflow
 
-1. Run `mementic query keywords --compact <spec terms>` and
-   `mementic query file <repo-relative path> --compact` for every file before you read it.
-   Cite each constraint as `[mementic: <id>]`.
-2. Read the spec in full, then the code each acceptance criterion (AC) touches: entry
+1. Read the spec in full, then the code each acceptance criterion (AC) touches: entry
    points, call sites, existing tests, and fixtures. Use `grep`/`glob` to find every caller
    of anything you plan to change.
-3. Build the plan with the rules below and return it in the output format.
+2. Build the plan with the rules below and return it in the output format.
 
 ## Slicing rules
 
@@ -51,8 +48,8 @@ that directory only. Run mementic commands with `workdir: MAIN`. Never modify an
 ## Decisions
 
 For every open question or "needs a decision" note in the spec: list the options, recommend
-one (simplest, consistent with active constraints, easiest to reverse), and give one line of
-reasoning. Do not record decisions; the `spec-lead` does that.
+one (simplest, consistent with project conventions, easiest to reverse), and give one line of
+reasoning. The `spec-lead` flags adopted recommendations under **Assumptions** in the PR.
 
 ## Footprint
 
@@ -67,7 +64,6 @@ edits will collide.
 
 ```
 Spec: <path>   Ref planned against: <sha>
-[mementic: ...]
 Decisions:
 - D1 <question> — options: a | b — recommended: a — <reason>
 Slices:

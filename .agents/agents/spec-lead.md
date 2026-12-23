@@ -37,23 +37,20 @@ the active harness adapter for worktree setup, subagent dispatch, and GitHub PR 
 3. On a fresh worktree: `git fetch origin`, then
    `git switch -C spec/<NN>-<slug> <start ref>`, then sync the Python environment (`uv sync`
    or project venv setup).
-4. Never touch `MAIN`'s working tree. `MAIN` is only the `workdir` for mementic commands.
+4. Never touch `MAIN`'s working tree.
 
 ## Phase 1: Preflight
 
-1. With `workdir: MAIN`, run `mementic query keywords --compact <spec terms>` and
-   `mementic query file <repo-relative path> --compact`. Echo the `[mementic: ...]` line.
-2. Record the baseline gates in `WT`: `uv run pytest`, `uv run ruff check .`,
+1. Record the baseline gates in `WT`: `uv run pytest`, `uv run ruff check .`,
    `uv run ruff format --check .`, `uv run mypy .`. Failures here are pre-existing.
-3. **Plan check.** Use the plan from your brief. If there is none, or the start ref is a
+2. **Plan check.** Use the plan from your brief. If there is none, or the start ref is a
    parent spec branch whose code differs from what the plan assumed, start a `planner`
    against `WT` and use its plan.
-4. **Decisions.** Accept the planner's recommended option for each decision unless an active
-   mementic constraint contradicts it. Record each with `mementic add decision TITLE -r
-   "..."` (workdir `MAIN`) and add it to the PR's **Assumptions**. If the spec cannot be
-   delivered without a human decision, skip to Phase 4 with a **draft** PR that contains
-   only the spec status change and the question.
-5. Set the spec's `**Status:**` to `in-progress`.
+3. **Decisions.** Accept the planner's recommended option for each decision unless an active
+   project rule contradicts it, and add each choice to the PR's **Assumptions** section. If
+   the spec cannot be delivered without a human decision, skip to Phase 4 with a **draft** PR
+   that contains only the spec status change and the question.
+4. Set the spec's `**Status:**` to `in-progress`.
 
 ## Phase 2: Slice loop
 
@@ -74,7 +71,7 @@ Execute the plan's slices in dependency order. For each slice:
    - `changes requested`: forward `critical` and `warning` findings verbatim to the same
      implementer, verify again, and send the result to the **same** reviewer for a re-check.
      Batch `nit`s into one round at the end of the slice.
-   - The spec, the plan's contracts, and active mementic constraints override reviewer
+   - The spec, the plan's contracts, and active project rules override reviewer
      opinions. If the reviewer says the spec or plan is wrong, record that as an Assumption
      or Open item and continue.
 5. **Plan drift.** If a slice proves the plan wrong (a missing caller, a contract that
@@ -121,7 +118,7 @@ These rules keep your PR compatible with the other specs in flight:
    ## Acceptance criteria
    - [x] <AC> — tests/...::test_name
    ## Assumptions made autonomously (please check)
-   - <decision> — [mementic: <id>]
+   - <decision> — <reason>
    ## Files outside the planned footprint
    - <path> — <reason>   (or "none")
    ## Open items
@@ -139,9 +136,8 @@ Your final message starts with `FINAL:`:
 FINAL: spec <NN> — ready | draft | failed
 PR: <url>   Base: <main | spec/...>
 Worktree: <WT>   Branch: spec/<NN>-<slug>
-[mementic: ...]
 ACs: <proven>/<total>   Review rounds: <per slice>
-Assumptions: <ids>   Open items: <count, one line each>
+Assumptions: <summary or none>   Open items: <count, one line each>
 Footprint deviations: <paths or none>
 ```
 
@@ -149,15 +145,13 @@ Footprint deviations: <paths or none>
 
 ```
 Worktree (your only workspace): <WT>
-MAIN (workdir for mementic commands only, never edit): <MAIN>
 Spec: <WT>/.agents/specs/<NN>_<slug>.md — implement slice <K> only.
 Acceptance criteria in scope (verbatim): ...
 Planned files: ...            (touch others only with a reason in your report)
 Contract (verbatim from plan): ...
 Planned tests (verbatim from plan): ...
 Out of scope: <other slices>, <other specs' footprints>
-Mementic constraints: [mementic: <id>] ...
-Decisions already made: [mementic: <id>] ...
+Decisions already made: <summary or none>
 Baseline failures (not yours): ...
 Merge hygiene: CHANGELOG entry last in its subsection; sorted single-line registry inserts;
 no bulk reformatting outside planned files.
@@ -167,12 +161,11 @@ no bulk reformatting outside planned files.
 
 ```
 Mode: slice | final
-Worktree: <WT>   MAIN (mementic workdir): <MAIN>   PR base: origin/<base>
+Worktree: <WT>   PR base: origin/<base>
 Spec: <WT>/.agents/specs/<NN>_<slug>.md
 Acceptance criteria under review (verbatim): ...
 Plan for this slice (files, contract, tests): ...
 Change set: uncommitted changes in WT (slice) | git diff origin/<base>...HEAD (final)
 Implementer report: <paste>
-Mementic constraints in play: [mementic: <id>] ...
 Round: <n>. Prior findings to re-check: <rounds ≥ 2 only>
 ```

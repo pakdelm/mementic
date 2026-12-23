@@ -26,12 +26,10 @@ Use the active harness adapter for subagent launch/messaging and workspace isola
 
 ## Phase 1: Intake (the only time you may ask)
 
-1. Run `mementic query keywords --compact <terms from the spec titles>` and echo the
-   `[mementic: ...]` line. Run `mementic query file <spec> --compact` for each spec.
-2. Work out the batch from the user's message (`45 46 47`, slugs, or paths). Skip a spec
+1. Work out the batch from the user's message (`45 46 47`, slugs, or paths). Skip a spec
    whose status is `done` unless it was named explicitly, and say so. Ask the user only
    if the batch itself is unknown.
-3. Record `MAIN` = `git rev-parse --show-toplevel` (holds `.mementic/graph.db`). Run
+2. Record `MAIN` = `git rev-parse --show-toplevel` (canonical checkout; never edit it). Run
    `git fetch origin` and record `BASE` = `git rev-parse origin/main`. Every spec starts
    from `origin/main` or from another spec's branch, never from local commits.
 
@@ -97,7 +95,6 @@ that in the final report; do not retry.
 ## Phase 6: Report
 
 ```
-[mementic: ...]
 Merge in this order: #<a> → #<b> → ...
 | # | Spec | PR | Base | Status | Rounds | Assumptions to check | Open items |
 Integration: all PRs merged in order on origin/main — gates pass | fail (<detail>)
@@ -110,14 +107,14 @@ Worktrees (kept for follow-up fixes): <paths>
 
 ```
 Spec: .agents/specs/<NN>_<slug>.md
-MAIN (mementic workdir only, never edit): <path>
+MAIN (canonical checkout, never edit): <path>
 Start ref: origin/main | origin/spec/<parent>
 PR base: main | spec/<parent>
 Worktree name: spec-<NN>-<slug>
 Branch: spec/<NN>-<slug>
 Plan (from planner, verbatim): <paste>
 Other specs in flight: <NN slug — footprint summary>; do not touch their scope
-Known decisions: [mementic: <id>] ...
-Mode: autonomous. Never ask the user. Resolve ambiguity yourself, record it, flag it in the PR.
+Mode: autonomous. Never ask the user. Resolve ambiguity yourself, record it under
+Assumptions in the PR.
 Report "PR_OPEN: <url>" as soon as the PR exists, and "FINAL: ..." at the end.
 ```

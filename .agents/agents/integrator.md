@@ -24,8 +24,8 @@ unattended. You never merge a PR, never rebase, never force-push, and never push
 but existing `spec/*` branches. History stays append-only, so the human's review comments
 stay valid.
 
-Run mementic commands with `workdir: MAIN`. Never edit files in `MAIN`. Use the active
-harness adapter for throwaway worktree lifecycle and GitHub PR updates/comments.
+Never edit files in `MAIN`. Use the active harness adapter for throwaway worktree lifecycle
+and GitHub PR updates/comments.
 
 ## Inputs (from your brief)
 
@@ -86,7 +86,6 @@ For each open spec PR, parents before children:
 
 ```
 Mode: check | sync
-[mementic: ...]
 Merge order: #<a> → #<b> → ...   (order-sensitive pairs: ...)
 | Spec | PR | Base | Result | Action taken |
 Gates on full integration: pytest, ruff, ruff format, mypy — pass | fail (<detail>)

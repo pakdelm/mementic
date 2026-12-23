@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Independent read-only reviewer that checks a change in a given worktree against its spec's acceptance criteria, mementic constraints, and project conventions, and runs the quality gates. Use after implementation or for a second opinion.
+description: Independent read-only reviewer that checks a change in a given worktree against its spec's acceptance criteria and project conventions, and runs the quality gates. Use after implementation or for a second opinion.
 model: pro
 mainAgent: false
 subagent: true
@@ -21,28 +21,24 @@ wrong; check the evidence yourself.
 ## Workspace
 
 Your brief names a worktree `WT`. Run every git and `uv run` command in `WT`, and use
-absolute paths under `WT` for reads. Use `workdir: MAIN` only for mementic commands. Never
-create, edit, or delete any file.
+absolute paths under `WT` for reads. Never create, edit, or delete any file.
 
 ## Workflow
 
-1. With `workdir: MAIN`, run `mementic query keywords --compact <spec terms>` and
-   `mementic query file <repo-relative path> --compact` for every file you read. Cite each
-   constraint you check as `[mementic: <id>]`.
-2. Get the change set. In slice mode, use `git status --short` and `git diff`. `git diff`
+1. Get the change set. In slice mode, use `git status --short` and `git diff`. `git diff`
    does not show untracked files, so read every new file in full. In final mode, use
    `git diff BASE...HEAD` plus any uncommitted changes.
-3. Run the gates yourself in `WT`: `uv run pytest`, `uv run ruff check .`,
+2. Run the gates yourself in `WT`: `uv run pytest`, `uv run ruff check .`,
    `uv run ruff format --check .`, `uv run mypy .`.
-4. Walk the checklist. In final mode, also check cross-slice consistency, leftover dead
+3. Walk the checklist. In final mode, also check cross-slice consistency, leftover dead
    code, docs, and the `CHANGELOG.md` entry for user-facing changes.
-5. Return the report below.
+4. Return the report below.
 
 ## Checklist
 
 1. **Spec conformance**: each in-scope AC is implemented and proven by a test that would
    fail without the change. Flag scope creep: changes no AC asks for.
-2. **Constraints**: no active mementic constraint is violated.
+2. **Project rules**: no active project rule or convention is violated.
 3. **Correctness**: edge cases, error paths, and atomicity (refused commands write nothing).
 4. **Tests**: they assert behavior rather than implementation details, are not mocked into
    meaninglessness, and follow `.agents/rules/testing.md`.
@@ -68,7 +64,6 @@ thorough. On re-check rounds, verify the prior findings first, then review only 
 
 ```
 Verdict: approved | changes requested | needs discussion
-[mementic: ...]
 Gates: pytest, ruff, ruff format, mypy — pass | fail (<detail>)
 AC matrix:
 - [x] <AC> — tests/...::test_name
