@@ -18,7 +18,9 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from mementic.cli import app
+from mementic.cli import check as check_module
 from mementic.inject import load_template
+from mementic.store import MementicStore
 
 runner = CliRunner()
 
@@ -110,13 +112,15 @@ def _commit(repo: Path, relative: str, content: str) -> None:
 
 def _add_rule(
     description: str,
-    entity: str,
+    entity: str | None = None,
     *,
     rule_id: str,
     decision: str | None = None,
 ) -> None:
     """Seed a constraint, and its enforcing decision when one is given."""
-    args = ["add", "constraint", description, "-e", entity, "--id", rule_id]
+    args = ["add", "constraint", description, "--id", rule_id]
+    if entity is not None:
+        args += ["-e", entity]
     if decision is not None:
         _ok("add", "decision", decision, "-r", f"Rationale for {decision}")
         args += ["-d", decision.lower().replace(" ", "-")]
@@ -296,7 +300,7 @@ def test_check_without_matching_rules_exits_zero(
 
     assert result.exit_code == 0
     output = _text(result)
-    assert "No live rules are bound to the changed files." in output
+    assert "No live rules apply to this diff." in output
     assert "docs-current" not in output
     assert "[mementic: 0 constraints | 1 changed files]" in output
 
@@ -340,7 +344,7 @@ def test_check_output_states_it_does_not_verify(
 
     output = _text(_ok("check"))
 
-    assert "Lists the live rules bound to changed files." in output
+    assert "Lists the live rules for this diff." in output
     assert "It does not verify the change." in output
 
 
@@ -358,7 +362,7 @@ def test_check_renders_changed_files_at_narrow_width(
 
     assert "validate-tokens" in output
     assert "src/auth.py" in output
-    assert "Changed files" in output
+    assert "Scope" in output
 
 
 def test_check_reports_missing_git_instead_of_work_tree(
@@ -521,7 +525,7 @@ def test_check_base_with_no_matches_exits_zero(
 
     assert result.exit_code == 0
     output = _text(result)
-    assert "No live rules are bound to the changed files." in output
+    assert "No live rules apply to this diff." in output
     assert "[mementic: 0 constraints | 1 changed files]" in output
     assert "docs-current" not in output
 
@@ -608,3 +612,240 @@ def test_check_outside_git_work_tree_reports_and_exits_nonzero(
     assert "is not inside a Git work tree" in output
     assert "cannot be read" in output
     assert "mementic query file" in output
+
+
+def test_check_with_no_changed_files_lists_no_pathless_constraints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clean work tree with only an untracked file keeps early return and hides pathless rules."""
+    repo = _repo(tmp_path, monkeypatch)
+    _add_rule("Global coding standard applies everywhere", rule_id="global-standard")
+    (repo / "src").mkdir()
+    (repo / "src" / "untracked.py").write_text("x = 1\n", encoding="utf-8")
+
+    result = _run("check")
+
+    assert result.exit_code == 0
+    output = _text(result)
+    assert "[mementic: 0 constraints | no changed files]" in output
+    assert "No changed files to check." in output
+    assert "global-standard" not in output
+
+
+def test_check_lists_pathless_after_path_bound_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pathless rules appear after path-bound rows with Scope 'global' and one summary line."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
+    _add_rule("All modules must avoid bare print", rule_id="no-bare-print")
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    output = _text(_ok("check"))
+
+    assert "Scope" in output
+    assert "Changed files" not in output
+    assert "Rules for this diff (2)" in output
+    assert "[mementic: 2 constraints | 1 changed files]" in output
+    assert output.count("[mementic:") == 1
+    assert output.count("validate-tokens") == 1
+    assert output.count("no-bare-print") == 1
+    assert output.index("validate-tokens") < output.index("no-bare-print")
+    bound_line = next(line for line in output.splitlines() if "validate-tokens" in line)
+    pathless_line = next(line for line in output.splitlines() if "no-bare-print" in line)
+    assert "src/auth.py" in bound_line
+    assert "global" in pathless_line
+
+
+def test_check_lists_pathless_when_no_bound_rules_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A diff with no matching bound rule still lists live pathless rules."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    _add_rule("Docs must stay current", "docs/readme.md", rule_id="docs-current")
+    _add_rule("All modules must avoid bare print", rule_id="no-bare-print")
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    result = _run("check")
+
+    assert result.exit_code == 0
+    output = _text(result)
+    assert "no-bare-print" in output
+    assert "global" in output
+    assert "docs-current" not in output
+    assert "Rules for this diff (1)" in output
+    assert "[mementic: 1 constraints | 1 changed files]" in output
+
+
+def test_check_orders_pathless_newest_first_with_id_tiebreak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pathless rules are ordered newest-first with ascending ID tie-break."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    with MementicStore(repo / ".mementic" / "graph.db") as store:
+        store.add_constraint(
+            entry_id="oldest-rule",
+            description="Oldest global rule",
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+        store.add_constraint(
+            entry_id="b-tie",
+            description="Tied global rule B",
+            created_at="2026-01-02T00:00:00+00:00",
+        )
+        store.add_constraint(
+            entry_id="a-tie",
+            description="Tied global rule A",
+            created_at="2026-01-02T00:00:00+00:00",
+        )
+        store.add_constraint(
+            entry_id="newest-rule",
+            description="Newest global rule",
+            created_at="2026-01-03T00:00:00+00:00",
+        )
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    output = _text(_ok("check"))
+
+    positions = [
+        output.index("newest-rule"),
+        output.index("a-tie"),
+        output.index("b-tie"),
+        output.index("oldest-rule"),
+    ]
+    assert positions == sorted(positions)
+
+
+def test_check_excludes_deprecated_pathless_constraints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deprecated pathless constraints are excluded from check output."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    _add_rule("Live global rule", rule_id="live-global")
+    _add_rule("Retired global rule", rule_id="retired-global")
+    _ok("deprecate", "retired-global", "--reason", "No longer needed")
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    output = _text(_ok("check"))
+
+    assert "live-global" in output
+    assert "retired-global" not in output
+    assert "[mementic: 1 constraints | 1 changed files]" in output
+
+
+def test_check_decisions_flag_shows_enforcing_decision_for_pathless_and_blank_for_standalone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--decisions shows enforcing decision titles on pathless rows and leaves standalone blank."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    _commit(repo, "src/other.py", "x = 1\n")
+    _add_rule(
+        "Auth handlers must validate tokens",
+        "src/auth.py",
+        rule_id="validate-tokens",
+        decision="Adopt JWT Auth",
+    )
+    _add_rule(
+        "Use structured logging everywhere",
+        rule_id="structured-logging",
+        decision="Standardize Observability",
+    )
+    _add_rule("Standalone global rule", rule_id="standalone-global")
+    _ok("add", "decision", "Unrelated Caching Decision", "-r", "Unrelated rationale")
+
+    (repo / "src" / "other.py").write_text("x = 2\n", encoding="utf-8")
+    pathless_only_output = _text(_ok("check", "--decisions"))
+
+    assert "Standardize Observability" in pathless_only_output
+    assert "standalone-global" in pathless_only_output
+    assert "Unrelated Caching Decision" not in pathless_only_output
+    standalone_line = next(
+        line for line in pathless_only_output.splitlines() if "standalone-global" in line
+    )
+    assert "Standardize Observability" not in standalone_line
+    assert "Adopt JWT Auth" not in standalone_line
+
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+    mixed_output = _text(_ok("check", "--decisions"))
+
+    assert "Adopt JWT Auth" in mixed_output
+    assert "Standardize Observability" in mixed_output
+    assert "Unrelated Caching Decision" not in mixed_output
+    mixed_standalone_line = next(
+        line for line in mixed_output.splitlines() if "standalone-global" in line
+    )
+    assert "Adopt JWT Auth" not in mixed_standalone_line
+    assert "Standardize Observability" not in mixed_standalone_line
+
+
+def test_check_caps_pathless_rules_at_global_limit_with_overflow_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pathless rules are capped at CHECK_GLOBAL_LIMIT newest with a note inside the panel."""
+    assert check_module.CHECK_GLOBAL_LIMIT == 25
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
+    with MementicStore(repo / ".mementic" / "graph.db") as store:
+        for index in range(1, 28):
+            store.add_constraint(
+                entry_id=f"global-rule-{index:02d}",
+                description=f"Global rule number {index:02d}",
+                created_at=f"2026-01-{index:02d}T00:00:00+00:00",
+            )
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    output = _text(_ok("check"))
+
+    assert "[mementic: 26 constraints | 1 changed files]" in output
+    assert "Rules for this diff (26)" in output
+    assert "validate-tokens" in output
+    for index in range(3, 28):
+        assert f"global-rule-{index:02d}" in output
+    assert "global-rule-01" not in output
+    assert "global-rule-02" not in output
+    note = "+2 older global rules not shown. Run 'mementic query <topic>' to find them."
+    assert note in output
+    last_row_pos = output.index("global-rule-03")
+    note_pos = output.index(note)
+    assert last_row_pos < note_pos
+    assert re.search(r"[╰└+][-─]+[╯┘+]", output[note_pos:]) is not None
+
+
+def test_check_at_exact_global_limit_shows_no_overflow_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exactly CHECK_GLOBAL_LIMIT pathless rules all render with no overflow note."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    with MementicStore(repo / ".mementic" / "graph.db") as store:
+        for index in range(1, 26):
+            store.add_constraint(
+                entry_id=f"global-rule-{index:02d}",
+                description=f"Global rule number {index:02d}",
+                created_at=f"2026-01-{index:02d}T00:00:00+00:00",
+            )
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    output = _text(_ok("check"))
+
+    assert "[mementic: 25 constraints | 1 changed files]" in output
+    for index in range(1, 26):
+        assert f"global-rule-{index:02d}" in output
+    assert "older global rules not shown" not in output
+
+
+def test_check_help_drops_bound_to_files_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check --help no longer claims rules are only bound to changed files."""
+    _repo(tmp_path, monkeypatch)
+
+    output = _text(_ok("check", "--help"))
+
+    assert "bound to the files changed" not in output
