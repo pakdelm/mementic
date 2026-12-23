@@ -199,7 +199,7 @@ class TestFormatContextPack:
         assert "### Constraints (MUST follow)" in output
         assert "- All I/O must be async (#c-001)" in output
         assert "### Relevant Decisions" in output
-        assert "- Use async: Better performance (#d-001)" in output
+        assert "- [2024-01-01] Use async: Better performance (#d-001)" in output
 
     def test_with_empty_lists(self) -> None:
         output: str = _render_pack(
@@ -227,7 +227,7 @@ class TestFormatContextPack:
         assert "### Constraints (MUST follow)" in output
         assert "_None_" in output  # No constraints
         assert "### Relevant Decisions" in output
-        assert "- Use pydantic: Better performance (#d-001)" in output
+        assert "- [2024-01-01] Use pydantic: Better performance (#d-001)" in output
 
     def test_with_only_constraints(self) -> None:
         constraints = [make_constraint(description="Must use type hints")]
@@ -269,8 +269,8 @@ class TestFormatContextPack:
         assert "enforced by" not in output
         assert "- A test rule (#c-001)" in output
 
-    def test_compact_format_includes_title_drops_date(self) -> None:
-        """Compact decision format includes title alongside rationale and drops date."""
+    def test_compact_format_includes_title_and_utc_date(self) -> None:
+        """Compact decision format includes title alongside rationale and UTC date prefix."""
         decisions = [make_decision(title="Pick DB", rationale="Chose PostgreSQL")]
         output = _render_pack(
             decisions,
@@ -279,8 +279,8 @@ class TestFormatContextPack:
             max_decision_tokens=CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
         )
 
-        assert "2024-01-01" not in output
-        assert "- Pick DB: Chose PostgreSQL (#d-001)" in output
+        assert "T00:00:00Z" not in output
+        assert "- [2024-01-01] Pick DB: Chose PostgreSQL (#d-001)" in output
 
     def test_multiple_items(self) -> None:
         decisions = [
@@ -300,8 +300,8 @@ class TestFormatContextPack:
 
         assert "- Constraint 1 (#c-1)" in output
         assert "- Constraint 2 (#c-2)" in output
-        assert "- Use async: First decision (#d-1)" in output
-        assert "- Use async: Second decision (#d-2)" in output
+        assert "- [2024-01-01] Use async: First decision (#d-1)" in output
+        assert "- [2024-01-01] Use async: Second decision (#d-2)" in output
 
     def test_omission_note_constraints(self) -> None:
         """When constraints are truncated, an omission note is shown."""
@@ -619,11 +619,11 @@ class TestCompactDecisionLine:
     def test_format(self) -> None:
         d_obj = make_decision(id="d-1", title="Use async", rationale="Better performance")
         line = _compact_decision_line(d_obj)
-        assert line == "- Use async: Better performance (#d-1)"
+        assert line == "- [2024-01-01] Use async: Better performance (#d-1)"
 
     def test_empty_title_falls_back_to_rationale_only(self) -> None:
         d_obj = make_decision(id="d-1", title="   ", rationale="Reason")
-        assert _compact_decision_line(d_obj) == "- Reason (#d-1)"
+        assert _compact_decision_line(d_obj) == "- [2024-01-01] Reason (#d-1)"
 
     def test_includes_title_and_preserves_id_citation(self) -> None:
         d_obj = make_decision(
@@ -634,8 +634,8 @@ class TestCompactDecisionLine:
         )
         line = _compact_decision_line(d_obj)
         assert (
-            line
-            == "- Use Redis cache: Sub-millisecond reads (#d-cache, affects: mementic/cache.py)"
+            line == "- [2024-01-01] Use Redis cache: Sub-millisecond reads"
+            " (#d-cache, affects: mementic/cache.py)"
         )
 
     def test_title_counted_in_token_budget(self) -> None:
@@ -658,6 +658,126 @@ class TestCompactDecisionLine:
         assert [d.id for d in result.decisions] == ["d-short"]
         assert result.stats.matched_decisions == 2
         assert result.stats.shown_decisions == 1
+
+    @pytest.mark.parametrize(
+        ("created_at", "title", "expected"),
+        [
+            (
+                "2026-10-19T00:00:00Z",
+                "Lazy CLI startup",
+                "- [2026-10-19] Lazy CLI startup: Better performance (#d-1)",
+            ),
+            (
+                "2026-10-19T23:30:00-02:00",
+                "Use async",
+                "- [2026-10-20] Use async: Better performance (#d-1)",
+            ),
+            (
+                "2026-10-20T01:30:00+05:00",
+                "Use async",
+                "- [2026-10-19] Use async: Better performance (#d-1)",
+            ),
+            (
+                "2026-10-19T14:00:00",
+                "Use async",
+                "- [2026-10-19] Use async: Better performance (#d-1)",
+            ),
+            (
+                "2026-10-19T14:00:00Z",
+                "   ",
+                "- [2026-10-19] Better performance (#d-1)",
+            ),
+            (
+                "",
+                "Use async",
+                "- Use async: Better performance (#d-1)",
+            ),
+            (
+                "   ",
+                "",
+                "- Better performance (#d-1)",
+            ),
+            (
+                "not-a-timestamp",
+                "Use async",
+                "- Use async: Better performance (#d-1)",
+            ),
+        ],
+    )
+    def test_date_prefix_parsing_and_utc_conversion(
+        self, created_at: str, title: str, expected: str
+    ) -> None:
+        d_obj = make_decision(
+            id="d-1",
+            title=title,
+            rationale="Better performance",
+            ts=created_at,
+        )
+        assert _compact_decision_line(d_obj) == expected
+
+    def test_date_prefix_counted_in_token_budget(self) -> None:
+        d_dated = make_decision(
+            id="d-dated",
+            title="Cache",
+            rationale="Fast.",
+            ts="2026-10-19T12:00:00Z",
+            paths=["missing.py"],
+        )
+        d_dateless = make_decision(
+            id="d-dateless",
+            title="Cache",
+            rationale="Fast.",
+            ts="",
+            paths=["missing.py"],
+        )
+        dated_tokens = estimate_tokens(_compact_decision_line(d_dated))
+        dateless_tokens = estimate_tokens(_compact_decision_line(d_dateless))
+        assert dated_tokens > dateless_tokens
+
+        over_budget = build_pack(
+            [d_dated],
+            [],
+            max_constraint_tokens=500,
+            max_decision_tokens=dated_tokens - 1,
+            keywords=["cache"],
+            path_exists=lambda _p: False,
+        )
+        assert over_budget.decisions == []
+
+        exact_budget = build_pack(
+            [d_dated],
+            [],
+            max_constraint_tokens=500,
+            max_decision_tokens=dated_tokens,
+            keywords=["cache"],
+            path_exists=lambda _p: False,
+        )
+        assert [d.id for d in exact_budget.decisions] == ["d-dated"]
+        assert "- [2026-10-19] Cache: Fast. (#d-dated, affects: missing.py (missing))" in (
+            exact_budget.text
+        )
+
+    def test_recency_fallback_includes_decision_date_and_keeps_constraints_dateless(self) -> None:
+        d_obj = make_decision(
+            id="d-1",
+            title="Use async",
+            rationale="Better performance",
+            ts="2026-10-19T22:00:00-03:00",
+        )
+        c_obj = make_constraint(
+            id="c-1",
+            description="All I/O must be async",
+            ts="2026-10-19T22:00:00-03:00",
+        )
+        result = build_pack(
+            [d_obj],
+            [c_obj],
+            max_constraint_tokens=500,
+            max_decision_tokens=500,
+            keywords=None,
+        )
+        assert "- All I/O must be async (#c-1)" in result.text
+        assert "- [2026-10-20] Use async: Better performance (#d-1)" in result.text
 
 
 class TestCompactEvolutionLine:
@@ -1229,7 +1349,10 @@ class TestFormatContextPackKeywordRanking:
         assert (
             "## Architectural Context for: [decide, caching] - shown 1 of 1 matched" in result.text
         )
-        assert "- Cache responses in memory: Avoid repeated disk reads (#d-cache)" in result.text
+        assert (
+            "- [2024-01-01] Cache responses in memory: Avoid repeated disk reads (#d-cache)"
+            in result.text
+        )
 
     def test_all_stop_words_returns_clean_empty_with_hint(self) -> None:
         """Stop-word-only queries return empty results with an actionable hint."""
@@ -1372,7 +1495,7 @@ class TestMissingPathSurvival:
         assert [c.id for c in result.constraints] == ["c-unbound"]
         assert [d.id for d in result.decisions] == ["d-unbound"]
         assert "- argon2 global constraint (#c-unbound)" in result.text
-        assert "- Argon2 globally: Applies everywhere (#d-unbound)" in result.text
+        assert "- [2020-01-01] Argon2 globally: Applies everywhere (#d-unbound)" in result.text
         assert "(missing)" not in result.text
 
     def test_mixed_existing_and_missing_paths_annotate_only_missing(self) -> None:
@@ -1873,12 +1996,14 @@ class TestMissingPathAnnotation:
             paths=["src/auth.py"],
         )
         line = _compact_decision_line(d_obj, path_exists=lambda _p: False)
-        assert line == "- Use JWT: Stateless auth (#d-1, affects: src/auth.py (missing))"
+        assert line == (
+            "- [2024-01-01] Use JWT: Stateless auth (#d-1, affects: src/auth.py (missing))"
+        )
 
     def test_compact_decision_line_pathless_unchanged(self) -> None:
         d_obj = make_decision(id="d-1", title="Use JWT", rationale="Stateless auth", paths=[])
         assert _compact_decision_line(d_obj, path_exists=lambda _p: False) == (
-            "- Use JWT: Stateless auth (#d-1)"
+            "- [2024-01-01] Use JWT: Stateless auth (#d-1)"
         )
 
     def test_build_context_pack_selected_only_probing_and_entity_exists_cache(
@@ -1974,7 +2099,10 @@ class TestMissingPathAnnotation:
         )
         assert "- Keep API (#c-mixed, bound: live.py, stale.py (missing))" in result.text
         assert "- Pure rule (#c-pathless)" in result.text
-        assert "- Old design: Moved module (#d-missing, affects: old.py (missing))" in result.text
+        assert (
+            "- [2024-01-01] Old design: Moved module (#d-missing, affects: old.py (missing))"
+            in result.text
+        )
 
     def test_build_context_pack_keyword_mode_annotates_missing_paths(self) -> None:
         mixed = make_constraint(

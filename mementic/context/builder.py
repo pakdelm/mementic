@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol, TypeVar
 
@@ -132,6 +133,20 @@ def _compact_constraint_line(
     return f"- {constraint.description} (#{constraint.id}{bound_suffix})"
 
 
+def _format_decision_date(created_at: str) -> str:
+    """Return a ``[YYYY-MM-DD] `` UTC date prefix or ``""`` when unparseable."""
+    raw = created_at.strip()
+    if not raw:
+        return ""
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return ""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+    return f"[{dt.date().isoformat()}] "
+
+
 def _compact_decision_line(
     decision: Decision,
     *,
@@ -142,9 +157,13 @@ def _compact_decision_line(
     if decision.paths:
         entities = _format_bound_paths(decision.paths, path_exists=path_exists)
         affects_suffix = f", affects: {entities}"
+    date_prefix = _format_decision_date(decision.created_at)
     if decision.title.strip():
-        return f"- {decision.title}: {decision.rationale} (#{decision.id}{affects_suffix})"
-    return f"- {decision.rationale} (#{decision.id}{affects_suffix})"
+        return (
+            f"- {date_prefix}{decision.title}: {decision.rationale}"
+            f" (#{decision.id}{affects_suffix})"
+        )
+    return f"- {date_prefix}{decision.rationale} (#{decision.id}{affects_suffix})"
 
 
 @dataclass(kw_only=True)
