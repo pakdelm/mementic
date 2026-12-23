@@ -21,11 +21,12 @@ _LAZY_COMMANDS: dict[str, tuple[str, str]] = {
     "list": ("mementic.cli.browse", "list_app"),
     "history": ("mementic.cli.browse", "history"),
     "log": ("mementic.cli.log", "log"),
+    "skill": ("mementic.cli.skill", "skill_app"),
     "status": ("mementic.cli.status", "status"),
     "check": ("mementic.cli.check", "check"),
 }
 
-_GROUP_ATTRS: frozenset[str] = frozenset({"query_app", "add_app", "list_app"})
+_GROUP_ATTRS: frozenset[str] = frozenset({"query_app", "add_app", "list_app", "skill_app"})
 
 
 class LazyTyperGroup(TyperGroup):
