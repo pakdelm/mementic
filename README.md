@@ -20,8 +20,8 @@ where you and your agents record two things:
 
 `mementic init` adds a short instruction block to `AGENTS.md`. Before starting
 a task, your agent asks Mementic which rules apply; before wrapping up, it runs
-`mementic check` against `git diff` to see every active constraint touching the
-files it edited.
+`mementic check` against `git diff` to see active constraints for the changed
+files alongside repo-wide rules.
 
 ![mementic demo](scripts/demo/terminal.gif)
 
@@ -140,10 +140,10 @@ Core commands agents use:
 `--entity` (`-e`) accepts a file or directory path and can be repeated. Omit it
 for repo-wide rules (retrieved via `mementic query` and listed by
 `mementic check` alongside path-bound matches, newest first, capped at 25);
-pass it to scope rules for `mementic check` and `mementic query file` /
-`query files` (which only match rules bound to files or ancestor directories).
-`--rationale` (`-r`) is required on `add decision` (on `deprecate`, `-r` is
-`--reason`).
+pass it to bind rules to specific files or ancestor directories for
+`mementic check` and for `mementic query file` / `query files` (which only
+return path-bound rules). `--rationale` (`-r`) is required on `add decision`
+(on `deprecate`, `-r` is `--reason`).
 
 `mementic query`, `query file`, and `query files` accept `-c`/`--compact` for
 plain text: the `[mementic: ...]` summary line plus the undecorated pack text
@@ -251,7 +251,7 @@ variants may not). On Windows, the guest path appears under `/c/...`.
 | `mementic add constraint <desc> [--entity PATH] [-d/--decision-id ID]` | Record a constraint (duplicates resolved automatically); `--decision-id` accepts an exact slug or unique prefix (min 3 chars) |
 | `mementic deprecate <id...> [--reason REASON] [--replaced-by ID]` | Deprecate rules with optional successor links; IDs accept exact slugs or unique prefixes (min 3 chars) |
 | `mementic history [id] [-n/--n N] [--offset N] [-c/--compact]` | Deprecation records (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV); with an ID (exact slug or unique prefix), follow its replacement chain |
-| `mementic check [--base REF] [--decisions]` | Live rules for `git diff` — path-bound matches for changed files plus repo-wide global rules (newest first, capped at 25; informational, exits 0 on matches); `--base REF` diffs against the merge-base with `REF` |
+| `mementic check [--base REF] [--decisions]` | Live rules for `git diff`: path-bound matches for changed files plus repo-wide global rules (newest first, capped at 25; informational, exits 0 on matches); `--base REF` diffs against the merge-base with `REF` |
 | `mementic list [decisions\|constraints\|entities] [-n/--n N] [--offset N] [-c/--compact]` | List entries newest-first (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV) |
 | `mementic log [-n/--n N] [--offset N] [-c/--compact]` | Recent audit log entries (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV) |
 | `mementic status` | Health checklist for the local graph and setup |

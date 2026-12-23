@@ -837,7 +837,49 @@ def test_check_at_exact_global_limit_shows_no_overflow_note(
     assert "[mementic: 25 constraints | 1 changed files]" in output
     for index in range(1, 26):
         assert f"global-rule-{index:02d}" in output
-    assert "older global rules not shown" not in output
+    assert "older global rule" not in output
+
+
+def test_check_singular_overflow_note_when_one_pathless_rule_omitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Omitting one pathless rule renders singular grammar in the overflow note."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    with MementicStore(repo / ".mementic" / "graph.db") as store:
+        for index in range(1, 27):
+            store.add_constraint(
+                entry_id=f"global-rule-{index:02d}",
+                description=f"Global rule number {index:02d}",
+                created_at=f"2026-01-{index:02d}T00:00:00+00:00",
+            )
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    output = _text(_ok("check"))
+
+    assert "[mementic: 25 constraints | 1 changed files]" in output
+    assert "global-rule-01" not in output
+    assert "global-rule-02" in output
+    assert "+1 older global rule not shown. Run 'mementic query <topic>' to find it." in output
+
+
+def test_check_base_lists_pathless_rules_for_committed_branch_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--base includes live pathless rules alongside path-bound matches."""
+    repo = _repo(tmp_path, monkeypatch)
+    _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
+    _add_rule("All modules must avoid bare print", rule_id="no-bare-print")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _commit(repo, "src/auth.py", "x = 1\n")
+
+    output = _text(_ok("check", "--base", "main"))
+
+    assert "[mementic: 2 constraints | 1 changed files]" in output
+    assert "Rules for this diff (2)" in output
+    assert output.index("validate-tokens") < output.index("no-bare-print")
+    pathless_line = next(line for line in output.splitlines() if "no-bare-print" in line)
+    assert "global" in pathless_line
 
 
 def test_check_help_drops_bound_to_files_changed(
