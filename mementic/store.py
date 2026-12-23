@@ -877,6 +877,31 @@ class MementicStore:
             if row["id"] in matched_paths_by_id
         ]
 
+    def get_pathless_constraints(self) -> list[Constraint]:
+        """Return live constraints with no bound paths.
+
+        Returns:
+            Live constraints that have zero ``entry_paths`` rows with
+            ``entry_type = 'constraint'``, ordered by ``(created_at, id)``.
+            Each returned :class:`Constraint` has ``paths == []``.
+
+        Raises:
+            RuntimeError: If the store connection is closed.
+        """
+        conn = self._conn_or_raise()
+        sql = (
+            "SELECT c.* FROM constraints c "
+            f"WHERE {LIVE_WHERE.format(alias='c')} "
+            "AND NOT EXISTS ("
+            "  SELECT 1 FROM entry_paths ep "
+            "  WHERE ep.entry_type = :etype AND ep.entry_id = c.id"
+            ") "
+            "ORDER BY c.created_at, c.id"
+        )
+        rows = conn.execute(sql, {"etype": "constraint"}).fetchall()
+        empty_paths: dict[str, list[str]] = {}
+        return [self._row_to_constraint(row, empty_paths) for row in rows]
+
     def get_decisions_for_path(
         self,
         path: str,

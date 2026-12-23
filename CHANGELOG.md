@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spec 60: `mementic query --help` documents free-text usage and `-c`/`--compact`, and `mementic query file` / `query files` truncate long `bound:` path lists (the `(matched: ...)` suffix stays complete).
 - Spec 59: down-rank stale entries with missing paths in `mementic query` context packs (graduated path-liveness scaling for decisions, all-missing-only demotion for constraints) and prefix compact decision lines with `[YYYY-MM-DD]` UTC dates.
 - Spec 64: keyword context packs (`mementic query -c` and `mementic query keywords`) omit the redundant `## Architectural Context for:` header line, while keeping the `[mementic: ...]` summary line, Rich panel titles, and recency-fallback `## Architectural Context` heading unchanged.
+- Spec 66: `mementic check` now lists live pathless (repo-wide) constraints newest-first (capped at 25 with an overflow note) after path-bound matches when `git diff` has changed files, renames the `"Changed files"` column to `"Scope"` (`"global"` for pathless rows), and updates panel copy and help text accordingly.
 
 ### Deprecated
 
