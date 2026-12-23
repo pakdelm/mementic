@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.resources
 import re
 import subprocess
 from pathlib import Path
@@ -12,9 +13,12 @@ from mementic.cli import _LAZY_COMMANDS
 from mementic.inject import (
     END_MARKER,
     START_MARKER,
+    list_bundled_skills,
+    load_skill,
     load_template,
     sync_enforcement,
     sync_gitignore,
+    sync_skills,
 )
 
 
@@ -311,3 +315,238 @@ def test_sync_enforcement_preserves_crlf(tmp_path: Path) -> None:
     content = md.read_bytes()
     assert content.startswith(b"# Project\r\n\r\n")
     assert content.count(b"\n") == content.count(b"\r\n")
+
+
+def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    """Parse single-line YAML frontmatter using stdlib only and return (fields, next_line)."""
+    lines = text.splitlines()
+    assert lines[0] == "---"
+    closing_index = lines.index("---", 1)
+    fields: dict[str, str] = {}
+    for line in lines[1:closing_index]:
+        assert ":" in line, f"Invalid frontmatter line: {line!r}"
+        key, value = line.split(":", 1)
+        clean_key = key.strip()
+        clean_value = value.strip()
+        assert clean_key and clean_key not in fields
+        assert clean_value
+        if not (
+            (clean_value.startswith('"') and clean_value.endswith('"'))
+            or (clean_value.startswith("'") and clean_value.endswith("'"))
+        ):
+            assert ":" not in clean_value, f"Unquoted colon in frontmatter value: {line!r}"
+        fields[clean_key] = clean_value
+    next_line = lines[closing_index + 1] if closing_index + 1 < len(lines) else ""
+    return fields, next_line
+
+
+def test_list_bundled_skills_returns_mementic_extract() -> None:
+    """Bundled skill discovery includes mementic-extract in sorted order."""
+    skills = list_bundled_skills()
+    assert "mementic-extract" in skills
+    assert skills == sorted(skills)
+
+
+def test_list_bundled_skills_skips_non_skill_entries_and_sorts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Entries without SKILL.md (such as __pycache__) are ignored and names are sorted."""
+    (tmp_path / "z-skill").mkdir()
+    (tmp_path / "z-skill" / "SKILL.md").write_text("---\nname: z-skill\n---\n", encoding="utf-8")
+    (tmp_path / "a-skill").mkdir()
+    (tmp_path / "a-skill" / "SKILL.md").write_text("---\nname: a-skill\n---\n", encoding="utf-8")
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "x.pyc").write_bytes(b"\x00")
+    (tmp_path / "empty-dir").mkdir()
+    (tmp_path / "README.txt").write_text("not a skill\n", encoding="utf-8")
+
+    monkeypatch.setattr("mementic.inject._skills_root", lambda: tmp_path)
+
+    assert list_bundled_skills() == ["a-skill", "z-skill"]
+
+
+def test_load_skill_returns_mementic_extract_text() -> None:
+    """load_skill returns the packaged mementic-extract SKILL.md starting with frontmatter."""
+    text = load_skill("mementic-extract")
+    assert isinstance(text, str)
+    assert len(text) > 0
+    assert text.startswith("---\n")
+
+
+@pytest.mark.parametrize("name", ["nonexistent", "", "../enforcement"])
+def test_load_skill_rejects_unknown_name(name: str) -> None:
+    """Unknown skill names and path-traversal strings raise KeyError."""
+    with pytest.raises(KeyError):
+        load_skill(name)
+
+
+def test_sync_skills_creates_missing_skill(tmp_path: Path) -> None:
+    """sync_skills creates missing skill directories and formats labeled status lines."""
+    skills_dir = tmp_path / "skills"
+    messages = sync_skills(skills_dir)
+
+    target = skills_dir / "mementic-extract" / "SKILL.md"
+    assert target.exists()
+    assert target.read_text(encoding="utf-8") == load_skill("mementic-extract")
+    assert messages == [f"Installed {target}."]
+
+    labeled_dir = tmp_path / "labeled"
+    labeled_messages = sync_skills(labeled_dir, label=".agents/skills")
+    assert labeled_messages == ["Installed .agents/skills/mementic-extract/SKILL.md."]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_sync_skills_leaves_up_to_date_file_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, newline: str
+) -> None:
+    """Current LF or CRLF copies report up-to-date and perform no rewrite."""
+    skills_dir = tmp_path / "skills"
+    target = skills_dir / "mementic-extract" / "SKILL.md"
+    target.parent.mkdir(parents=True)
+    expected_bytes = load_skill("mementic-extract").replace("\n", newline).encode("utf-8")
+    target.write_bytes(expected_bytes)
+
+    def fail_if_written(path: Path, content: str) -> None:
+        raise AssertionError(f"Unexpected write to {path}")
+
+    monkeypatch.setattr("mementic.inject._write_text_atomic", fail_if_written)
+
+    messages = sync_skills(skills_dir, label=".agents/skills")
+
+    assert messages == ["Already up to date: .agents/skills/mementic-extract/SKILL.md."]
+    assert target.read_bytes() == expected_bytes
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_sync_skills_rewrites_on_template_change_preserving_crlf(
+    tmp_path: Path, newline: str
+) -> None:
+    """Stale SKILL.md files are overwritten while preserving existing CRLF endings."""
+    skills_dir = tmp_path / "skills"
+    target = skills_dir / "mementic-extract" / "SKILL.md"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(
+        f"---{newline}name: mementic-extract{newline}---{newline}stale{newline}".encode("utf-8")
+    )
+
+    messages = sync_skills(skills_dir, label=".agents/skills")
+
+    assert messages == ["Updated .agents/skills/mementic-extract/SKILL.md."]
+    raw = target.read_bytes()
+    canonical = load_skill("mementic-extract")
+    assert raw == canonical.replace("\n", newline).encode("utf-8")
+    if newline == "\r\n":
+        assert raw.count(b"\n") == raw.count(b"\r\n")
+        assert b"\r\r\n" not in raw
+
+
+def test_sync_skills_iterates_in_sorted_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """sync_skills processes bundled skills in deterministic sorted order."""
+    bundled = tmp_path / "bundled"
+    for name in ("z-skill", "a-skill"):
+        skill_dir = bundled / name
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(f"---\nname: {name}\n---\nbody\n", encoding="utf-8")
+
+    monkeypatch.setattr("mementic.inject._skills_root", lambda: bundled)
+
+    messages = sync_skills(tmp_path / "installed", label=".agents/skills")
+
+    assert messages == [
+        "Installed .agents/skills/a-skill/SKILL.md.",
+        "Installed .agents/skills/z-skill/SKILL.md.",
+    ]
+
+
+def test_sync_skills_preserves_siblings_and_extra_files(tmp_path: Path) -> None:
+    """Sibling skill directories and extra files inside the skill directory are untouched."""
+    skills_dir = tmp_path / "skills"
+    sibling = skills_dir / "other-skill" / "SKILL.md"
+    sibling.parent.mkdir(parents=True)
+    sibling.write_text("custom sibling skill\n", encoding="utf-8")
+
+    extra = skills_dir / "mementic-extract" / "notes.txt"
+    extra.parent.mkdir(parents=True)
+    extra.write_text("local notes\n", encoding="utf-8")
+
+    sync_skills(skills_dir)
+
+    assert sibling.read_text(encoding="utf-8") == "custom sibling skill\n"
+    assert extra.read_text(encoding="utf-8") == "local notes\n"
+    assert (skills_dir / "mementic-extract" / "SKILL.md").exists()
+
+
+def test_sync_skills_warns_on_os_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Write OSErrors return a warning line instead of raising."""
+    skills_dir = tmp_path / "write-fail"
+
+    def fail(path: Path, content: str) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr("mementic.inject._write_text_atomic", fail)
+
+    messages = sync_skills(skills_dir, label=".agents/skills")
+    assert len(messages) == 1
+    assert "Warning" in messages[0]
+    assert ".agents/skills/mementic-extract/SKILL.md" in messages[0]
+    assert "permissions" in messages[0]
+    assert not (skills_dir / "mementic-extract" / "SKILL.md").exists()
+
+
+def test_sync_skills_warns_on_mkdir_os_error(tmp_path: Path) -> None:
+    """Directory-creation OSErrors return a warning line instead of raising."""
+    blocked_dir = tmp_path / "blocked"
+    blocked_dir.mkdir()
+    (blocked_dir / "mementic-extract").write_text("file blocking mkdir\n", encoding="utf-8")
+
+    messages = sync_skills(blocked_dir)
+    assert len(messages) == 1
+    assert "Warning" in messages[0]
+
+
+def test_bundled_mementic_extract_frontmatter_and_comment() -> None:
+    """Packaged SKILL.md opens with valid YAML frontmatter followed by the managed comment."""
+    resource = (
+        importlib.resources.files("mementic")
+        / "templates"
+        / "skills"
+        / "mementic-extract"
+        / "SKILL.md"
+    )
+    text = resource.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    assert text.startswith("---\n")
+    fields, next_line = _parse_frontmatter(text)
+    assert fields["name"] == "mementic-extract"
+    assert len(fields["description"]) > 0
+    assert next_line == "<!-- managed by mementic skill install; local edits are overwritten -->"
+
+
+def test_bundled_mementic_extract_commands_and_workflow() -> None:
+    """Packaged SKILL.md uses valid CLI subcommands only and defines all 5 workflow steps."""
+    text = load_skill("mementic-extract")
+
+    commands = set(re.findall(r"`mementic ([a-z][a-z0-9-]*)", text))
+    assert commands >= {"status", "init", "list", "query", "add", "deprecate", "check"}
+    assert commands <= set(_LAZY_COMMANDS)
+
+    assert re.search(r"\bmementic_[a-z_]+\b", text) is None
+    assert "mcp" not in text.lower()
+
+    step_numbers = re.findall(r"(?m)^##\s+(\d+)\.", text)
+    assert step_numbers == ["1", "2", "3", "4", "5"]
+
+    for required_token in (
+        "-n 0 -c",
+        "--rationale",
+        "-d",
+        "-e",
+        "--replaced-by",
+        "CHECK_GLOBAL_LIMIT",
+        "mementic check --decisions",
+        "mementic list decisions -n 0 -c",
+        "mementic list constraints -n 0 -c",
+    ):
+        assert required_token in text, f"SKILL.md missing required guidance token: {required_token}"
