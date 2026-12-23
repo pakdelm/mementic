@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Protocol, TypeVar
+from typing import TypeVar
 
 from mementic.context.ranking import (
     rank_and_truncate,
@@ -17,7 +17,7 @@ from mementic.models import Constraint, Decision
 from mementic.text import MAX_ENTITY_LIST_CHARS, truncate_entity_list
 
 PathExists = Callable[[str], bool]
-EntryT_co = TypeVar("EntryT_co", bound="Constraint | Decision", covariant=True)
+EntryT = TypeVar("EntryT", Constraint, Decision)
 
 CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS: int = 500
 CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS: int = 500
@@ -40,16 +40,6 @@ def _path_checker(base_dir: str | Path) -> PathExists:
     return exists
 
 
-class _RankedMatch(Protocol[EntryT_co]):
-    """Structural interface for BM25 match objects carrying an entry and score."""
-
-    @property
-    def entry(self) -> EntryT_co: ...
-
-    @property
-    def score(self) -> float: ...
-
-
 def _decision_liveness_factor(paths: Sequence[str], path_exists: PathExists | None) -> float:
     """Return a graduated path-liveness multiplier in ``[MISSING_PATHS_RANK_FLOOR, 1.0]``."""
     if path_exists is None or not paths:
@@ -66,17 +56,15 @@ def _constraint_liveness_factor(paths: Sequence[str], path_exists: PathExists | 
 
 
 def _rerank_by_path_liveness(
-    matches: Sequence[_RankedMatch[EntryT_co]],
+    ranked: Sequence[tuple[EntryT, float]],
     *,
     factor_fn: Callable[[Sequence[str], PathExists | None], float],
     path_exists: PathExists | None,
-) -> list[tuple[EntryT_co, float]]:
+) -> list[tuple[EntryT, float]]:
     """Scale BM25 match scores by path liveness and re-sort deterministically."""
     if path_exists is None:
-        return [(match.entry, match.score) for match in matches]
-    reranked = [
-        (match.entry, match.score * factor_fn(match.entry.paths, path_exists)) for match in matches
-    ]
+        return list(ranked)
+    reranked = [(entry, score * factor_fn(entry.paths, path_exists)) for entry, score in ranked]
     reranked.sort(key=lambda pair: pair[0].id)
     reranked.sort(key=lambda pair: pair[0].created_at, reverse=True)
     reranked.sort(key=lambda pair: round(pair[1], _SCORE_TIE_DECIMALS), reverse=True)
@@ -320,12 +308,12 @@ def build_context_pack(
             )
 
         ranked_c = _rerank_by_path_liveness(
-            search_result.constraints,
+            [(m.entry, m.score) for m in search_result.constraints],
             factor_fn=_constraint_liveness_factor,
             path_exists=exists,
         )
         ranked_d = _rerank_by_path_liveness(
-            search_result.decisions,
+            [(m.entry, m.score) for m in search_result.decisions],
             factor_fn=_decision_liveness_factor,
             path_exists=exists,
         )
