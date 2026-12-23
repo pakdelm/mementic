@@ -5,8 +5,9 @@
 #
 #     uv run python scripts/demo/make_terminal.py
 #
-# The runner creates an empty demo project, puts this repository's virtualenv
-# on PATH so `mementic` resolves, and runs vhs from inside that project.
+# The runner creates a throwaway git repo with a modified src/payments.py, puts
+# this repository's virtualenv on PATH so `mementic` resolves, and runs vhs from
+# inside that project.
 #
 # PowerShell is used because VHS resolves `bash` to the Windows Subsystem for
 # Linux on Windows. Change `Set Shell` to bash when recording on macOS or
@@ -52,19 +53,23 @@ Type "mementic init"
 Enter
 Sleep 1500ms
 
-Type `mementic add decision "Use JWT Auth" --rationale "Tokens carry the session" --entity "src/auth.py"`
+Type `mementic add decision "Idempotency keys" --rationale "Avoid double billing" --entity src/payments.py`
 Enter
 Sleep 1500ms
 
-Type `mementic add constraint "Handlers must stay stateless" --entity "src/auth.py"`
+Type `mementic add constraint "Never log raw payment payloads" --entity src/payments.py`
 Enter
 Sleep 1500ms
 
-Type "mementic query keywords jwt handlers"
+Type `mementic query "how do payments avoid double billing?"`
 Enter
-Sleep 4s
+Sleep 3500ms
 
-Type `mementic deprecate use-jwt-auth --reason "Replaced by short lived tokens"`
+Type "git diff --stat"
+Enter
+Sleep 1500ms
+
+Type "mementic check"
 Enter
 
 Sleep 9s
