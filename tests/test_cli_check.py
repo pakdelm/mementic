@@ -472,7 +472,7 @@ def test_enforcement_template_names_diff_time_check() -> None:
     assert "does not verify" in template
     assert re.findall(r"(?m)^(\d+)\.", template) == ["1", "2", "3"]
     step2 = template.index("2. **Validate & check.**")
-    step3 = template.index("3. **Record inline.**")
+    step3 = template.index("3. **Propose durable rules only.**")
     check_sentence = template.index("mementic check --base")
     does_not_verify = template.index("does not verify")
     assert step2 < check_sentence < step3
