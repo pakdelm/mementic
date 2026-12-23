@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spec 48: `mementic query files <path...> [-c/--compact] [--max-tokens N]` returns one merged pack of live constraints and decisions in a single store open, and the enforcement contract standardizes on `-c` with a single-batch exploration allowance.
 - Spec 51: unified `mementic query [-c/--compact] [--json] <topic or question>` command powered by transient SQLite FTS5 BM25 search with Porter stemming and column weights, replacing `query keywords` and `query search` (kept as hidden aliases).
 - Spec 55: consistent `-n`/`--n` (`0` = all) and `--offset` paging with next-page footers, pipeable `-c`/`--compact` TSV output across `list`, `history`, and `log`, and case-insensitive unique slug-prefix resolution (minimum 3 characters) for `deprecate`, `--replaced-by`, `history`, and `add constraint --decision-id`.
+- Spec 67: bundled `mementic-extract` onboarding skill (`SKILL.md`) delivered opt-in via lazy-loaded `mementic skill install [--dir/-d PATH]` (default `.agents/skills`, `~` expansion, atomic CRLF-preserving sync without requiring `.mementic/` or `AGENTS.md`) and `mementic skill show [NAME]` (raw stdout output).
 
 ### Changed
 

@@ -149,6 +149,35 @@ return path-bound rules). `--rationale` (`-r`) is required on `add decision`
 plain text: the `[mementic: ...]` summary line plus the undecorated pack text
 with no Rich panel.
 
+### Onboarding skill
+
+To seed a graph on an existing repository from its ADRs, specs, architecture
+docs, and code invariants, install the bundled `mementic-extract` skill
+(opt-in; `mementic init` never installs skills, and `mementic skill` does not
+require or create `.mementic/` or `AGENTS.md`):
+
+```bash
+# Project-local (default: .agents/skills)
+mementic skill install
+mementic skill install -d .claude/skills
+
+# User-level / global harness directories (~ is expanded)
+mementic skill install -d ~/.claude/skills
+mementic skill install -d ~/.config/opencode/skills
+mementic skill install -d ~/.agents/skills
+
+# Inspect or pipe the raw SKILL.md without writing files
+mementic skill show
+mementic skill show mementic-extract
+```
+
+`mementic skill install [--dir PATH]` (`-d`) writes
+`<dir>/mementic-extract/SKILL.md` idempotently while leaving sibling skills and
+extra files untouched. `mementic skill show [NAME]` prints the raw `SKILL.md`
+to stdout (default `mementic-extract`). The skill guides your agent through
+preflight checks, prioritized discovery, curation, and a human approval gate
+before running `mementic add` or `mementic deprecate`.
+
 ### The enforcement contract (summary)
 
 This is a shortened copy of what `mementic init` writes into `AGENTS.md` (see
@@ -255,6 +284,8 @@ variants may not). On Windows, the guest path appears under `/c/...`.
 | `mementic list [decisions\|constraints\|entities] [-n/--n N] [--offset N] [-c/--compact]` | List entries newest-first (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV) |
 | `mementic log [-n/--n N] [--offset N] [-c/--compact]` | Recent audit log entries (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV) |
 | `mementic status` | Health checklist for the local graph and setup |
+| `mementic skill install [--dir/-d PATH]` | Install or update bundled agent skills into `<dir>/<name>/SKILL.md` (default `.agents/skills`; supports `~` expansion; no graph required) |
+| `mementic skill show [NAME]` | Print the raw `SKILL.md` of a bundled skill to stdout (default `mementic-extract`; no graph required) |
 
 **CLI conventions:**
 
