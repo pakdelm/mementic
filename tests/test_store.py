@@ -918,6 +918,84 @@ class TestConstraintPathSets:
         assert by_id["c-tail"] == ["src/f590.py"]
 
 
+class TestPathlessConstraints:
+    def test_get_pathless_constraints_returns_only_unbound_constraints(
+        self,
+        store: MementicStore,
+    ) -> None:
+        _add_constraint(store, "c-file", paths=["src/a.py"])
+        _add_constraint(store, "c-dir", paths=["src/auth"])
+        _add_constraint(store, "c-dir-slash", paths=["src/auth/"])
+        _add_constraint(store, "c-global-1")
+        _add_constraint(store, "c-global-2")
+
+        results = store.get_pathless_constraints()
+
+        assert [(c.id, c.paths) for c in results] == [
+            ("c-global-1", []),
+            ("c-global-2", []),
+        ]
+
+    def test_get_pathless_constraints_excludes_deprecated(
+        self,
+        store: MementicStore,
+    ) -> None:
+        _add_constraint(store, "c-live", created_at="2024-01-01T00:00:00Z")
+        _add_constraint(store, "c-dead", created_at="2024-01-01T00:00:00Z")
+        _add_constraint(store, "c-readded", description="v1", created_at="2024-01-01T00:00:00Z")
+        store.deprecate("constraint", "c-dead", reason="obsolete")
+        stamp = store.deprecate("constraint", "c-readded", reason="superseded")["at"]
+        _add_constraint(
+            store,
+            "c-readded",
+            description="v2",
+            created_at=successor_timestamp(stamp),
+        )
+
+        results = store.get_pathless_constraints()
+
+        assert [(c.id, c.description) for c in results] == [
+            ("c-live", "All I/O must be async"),
+            ("c-readded", "v2"),
+        ]
+
+    def test_get_pathless_constraints_orders_by_created_at_then_id(
+        self,
+        store: MementicStore,
+    ) -> None:
+        _add_constraint(store, "c-late", created_at="2024-03-01T00:00:00Z")
+        _add_constraint(store, "c-tie-b", created_at="2024-02-01T00:00:00Z")
+        _add_constraint(store, "c-tie-a", created_at="2024-02-01T00:00:00Z")
+        _add_constraint(store, "c-early", created_at="2024-01-01T00:00:00Z")
+
+        results = store.get_pathless_constraints()
+
+        assert [c.id for c in results] == ["c-early", "c-tie-a", "c-tie-b", "c-late"]
+
+    def test_get_pathless_constraints_ignores_decision_paths(
+        self,
+        store: MementicStore,
+    ) -> None:
+        _add_decision(store, "d1", paths=["src/app.py"])
+        _add_constraint(store, "c-enforced", enforced_by="d1")
+        _add_constraint(store, "c-same-id")
+        _raw_conn(store).execute(
+            "INSERT INTO entry_paths (entry_type, entry_id, path) VALUES (?, ?, ?)",
+            ("decision", "c-same-id", "src/other.py"),
+        )
+
+        results = store.get_pathless_constraints()
+
+        assert [c.id for c in results] == ["c-enforced", "c-same-id"]
+
+    def test_get_pathless_constraints_raises_when_closed(self, tmp_path: Path) -> None:
+        closed_store = MementicStore(db_path=tmp_path / "closed.db")
+        closed_store.close()
+
+        with pytest.raises(RuntimeError, match="store connection is closed"):
+            closed_store.get_pathless_constraints()
+
+
 class TestHistoryQueries:
     def test_single_record_lookup(self, store: MementicStore) -> None:
         _add_decision(store, "d1")
