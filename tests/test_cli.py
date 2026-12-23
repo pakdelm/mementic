@@ -1754,13 +1754,18 @@ class TestUnifiedQuery:
         short_out = _strip_ansi(short.stdout)
         assert short_out.count("[mementic:") == 1
         assert "[mementic: 0 of 0 constraints, 1 of 1 decisions | use, jwt]" in short_out
-        assert "- Use JWT Auth: Token-based authentication for APIs (#use-jwt" in short_out
+        assert (
+            "- [2024-01-01] Use JWT Auth: Token-based authentication for APIs (#use-jwt"
+            in short_out
+        )
         assert "Search:" not in short_out
 
         assert long.exit_code == 0, f"stderr: {long.stderr}"
         long_out = _strip_ansi(long.stdout)
         assert long_out.count("[mementic:") == 1
-        assert "- Use JWT Auth: Token-based authentication for APIs (#use-jwt" in long_out
+        assert (
+            "- [2024-01-01] Use JWT Auth: Token-based authentication for APIs (#use-jwt" in long_out
+        )
 
     def test_default_human_mode_shows_rationale_and_deprecated_successors(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1979,3 +1984,136 @@ class TestQueryHelp:
         output = _strip_ansi(result.stdout)
         assert output.count("[mementic:") == 1
         assert "use-jwt" in output
+
+
+class TestQueryStalenessAndDates:
+    """Tests for query -c staleness ranking by type, UTC decision dates, and human table."""
+
+    def test_query_compact_downranks_stale_entries_by_type_and_prefixes_decision_dates(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """query -c ranks valid/pathless ahead of stale per type and prefixes decision dates."""
+        monkeypatch.chdir(tmp_path)
+        live_file = tmp_path / "src" / "live.py"
+        live_file.parent.mkdir(parents=True, exist_ok=True)
+        live_file.write_text("# live\n", encoding="utf-8")
+
+        store = _make_store()
+        _seed_decision(
+            store,
+            "d-dead",
+            title="Argon2 dead",
+            rationale="Argon2 hashing policy",
+            created_at="2026-10-20T00:00:00Z",
+            paths=["src/gone.py"],
+        )
+        _seed_decision(
+            store,
+            "d-partial",
+            title="Argon2 part",
+            rationale="Argon2 hashing policy",
+            created_at="2026-10-19T23:00:00-02:00",
+            paths=["src/live.py", "src/gone.py"],
+        )
+        _seed_decision(
+            store,
+            "d-live",
+            title="Argon2 live",
+            rationale="Argon2 hashing policy",
+            created_at="2026-10-18T00:00:00Z",
+            paths=["src/live.py"],
+        )
+        _seed_decision(
+            store,
+            "d-pathless",
+            title="Argon2 none",
+            rationale="Argon2 hashing policy",
+            created_at="2026-10-17T00:00:00Z",
+            paths=[],
+        )
+
+        _seed_constraint(
+            store,
+            "c-dead",
+            description="Argon2 dead rule",
+            created_at="2026-10-20T00:00:00Z",
+            paths=["src/gone.py"],
+        )
+        _seed_constraint(
+            store,
+            "c-partial",
+            description="Argon2 part rule",
+            created_at="2026-10-19T00:00:00Z",
+            paths=["src/live.py", "src/gone.py"],
+        )
+        _seed_constraint(
+            store,
+            "c-live",
+            description="Argon2 live rule",
+            created_at="2026-10-18T00:00:00Z",
+            paths=["src/live.py"],
+        )
+        _seed_constraint(
+            store,
+            "c-pathless",
+            description="Argon2 none rule",
+            created_at="2026-10-17T00:00:00Z",
+            paths=[],
+        )
+
+        paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
+        with (
+            patch("mementic.cli.context.resolve_paths", return_value=paths),
+            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
+        ):
+            result = runner.invoke(app, ["query", "-c", "argon2"])
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        output = _strip_ansi(result.stdout)
+        lines = output.splitlines()
+        constraint_lines = [ln for ln in lines if "(#c-" in ln]
+        decision_lines = [ln for ln in lines if "(#d-" in ln]
+
+        assert constraint_lines == [
+            "- Argon2 part rule (#c-partial, bound: src/live.py, src/gone.py (missing))",
+            "- Argon2 live rule (#c-live, bound: src/live.py)",
+            "- Argon2 none rule (#c-pathless)",
+            "- Argon2 dead rule (#c-dead, bound: src/gone.py (missing))",
+        ]
+        assert decision_lines == [
+            "- [2026-10-18] Argon2 live: Argon2 hashing policy (#d-live, affects: src/live.py)",
+            "- [2026-10-17] Argon2 none: Argon2 hashing policy (#d-pathless)",
+            (
+                "- [2026-10-20] Argon2 part: Argon2 hashing policy"
+                " (#d-partial, affects: src/live.py, src/gone.py (missing))"
+            ),
+            (
+                "- [2026-10-20] Argon2 dead: Argon2 hashing policy"
+                " (#d-dead, affects: src/gone.py (missing))"
+            ),
+        ]
+
+    def test_human_query_table_output_unchanged(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Default human query table does not inject compact [YYYY-MM-DD] date prefixes."""
+        store = _seed_query_store(tmp_path, monkeypatch)
+        _seed_decision(
+            store,
+            "d-dated",
+            title="Use OAuth",
+            rationale="Delegated authentication for clients",
+            created_at="2026-10-19T12:00:00Z",
+            paths=["src/auth.py"],
+        )
+
+        with patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)):
+            result = runner.invoke(app, ["query", "authentication"])
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        output = _strip_ansi(result.stdout)
+        assert "d-dated" in output
+        assert "Use OAuth" in output
+        assert "Delegated authentication for clients" in output
+        assert "[2026-10-19]" not in output
+        assert "[2024-01-01]" not in output

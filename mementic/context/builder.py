@@ -4,20 +4,24 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypeVar
 
 from mementic.context.ranking import (
     rank_and_truncate,
     truncate_ranked,
 )
-from mementic.context.search import search_entries
+from mementic.context.search import _SCORE_TIE_DECIMALS, search_entries
 from mementic.models import Constraint, Decision
 from mementic.text import MAX_ENTITY_LIST_CHARS, truncate_entity_list
 
 PathExists = Callable[[str], bool]
+EntryT = TypeVar("EntryT", Constraint, Decision)
 
 CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS: int = 500
 CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS: int = 500
+MISSING_PATHS_RANK_FLOOR: float = 0.5
 
 _MISSING_SUFFIX: str = " (missing)"
 _TRUNCATION_HINT: str = "refine keywords"
@@ -34,6 +38,37 @@ def _path_checker(base_dir: str | Path) -> PathExists:
         return (base / path).exists()
 
     return exists
+
+
+def _decision_liveness_factor(paths: Sequence[str], path_exists: PathExists | None) -> float:
+    """Return a graduated path-liveness multiplier in ``[MISSING_PATHS_RANK_FLOOR, 1.0]``."""
+    if path_exists is None or not paths:
+        return 1.0
+    present = sum(1 for path in paths if path_exists(path))
+    return MISSING_PATHS_RANK_FLOOR + (1.0 - MISSING_PATHS_RANK_FLOOR) * (present / len(paths))
+
+
+def _constraint_liveness_factor(paths: Sequence[str], path_exists: PathExists | None) -> float:
+    """Return ``MISSING_PATHS_RANK_FLOOR`` only when all bound paths are missing."""
+    if path_exists is None or not paths or any(path_exists(path) for path in paths):
+        return 1.0
+    return MISSING_PATHS_RANK_FLOOR
+
+
+def _rerank_by_path_liveness(
+    ranked: Sequence[tuple[EntryT, float]],
+    *,
+    factor_fn: Callable[[Sequence[str], PathExists | None], float],
+    path_exists: PathExists | None,
+) -> list[tuple[EntryT, float]]:
+    """Scale BM25 match scores by path liveness and re-sort deterministically."""
+    if path_exists is None:
+        return list(ranked)
+    reranked = [(entry, score * factor_fn(entry.paths, path_exists)) for entry, score in ranked]
+    reranked.sort(key=lambda pair: pair[0].id)
+    reranked.sort(key=lambda pair: pair[0].created_at, reverse=True)
+    reranked.sort(key=lambda pair: round(pair[1], _SCORE_TIE_DECIMALS), reverse=True)
+    return reranked
 
 
 def _select_visible_paths(paths: list[str], max_chars: int) -> tuple[list[str], bool]:
@@ -86,6 +121,20 @@ def _compact_constraint_line(
     return f"- {constraint.description} (#{constraint.id}{bound_suffix})"
 
 
+def _format_decision_date(created_at: str) -> str:
+    """Return a ``[YYYY-MM-DD] `` UTC date prefix or ``""`` when unparseable."""
+    raw = created_at.strip()
+    if not raw:
+        return ""
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return ""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+    return f"[{dt.date().isoformat()}] "
+
+
 def _compact_decision_line(
     decision: Decision,
     *,
@@ -96,9 +145,13 @@ def _compact_decision_line(
     if decision.paths:
         entities = _format_bound_paths(decision.paths, path_exists=path_exists)
         affects_suffix = f", affects: {entities}"
+    date_prefix = _format_decision_date(decision.created_at)
     if decision.title.strip():
-        return f"- {decision.title}: {decision.rationale} (#{decision.id}{affects_suffix})"
-    return f"- {decision.rationale} (#{decision.id}{affects_suffix})"
+        return (
+            f"- {date_prefix}{decision.title}: {decision.rationale}"
+            f" (#{decision.id}{affects_suffix})"
+        )
+    return f"- {date_prefix}{decision.rationale} (#{decision.id}{affects_suffix})"
 
 
 @dataclass(kw_only=True)
@@ -254,8 +307,16 @@ def build_context_pack(
                 all_stop_words=True,
             )
 
-        ranked_c = [(match.entry, match.score) for match in search_result.constraints]
-        ranked_d = [(match.entry, match.score) for match in search_result.decisions]
+        ranked_c = _rerank_by_path_liveness(
+            [(m.entry, m.score) for m in search_result.constraints],
+            factor_fn=_constraint_liveness_factor,
+            path_exists=exists,
+        )
+        ranked_d = _rerank_by_path_liveness(
+            [(m.entry, m.score) for m in search_result.decisions],
+            factor_fn=_decision_liveness_factor,
+            path_exists=exists,
+        )
         selected_c = truncate_ranked(ranked_c, max_constraint_tokens, _compact_constraint_line)
         selected_d = truncate_ranked(ranked_d, max_decision_tokens, _compact_decision_line)
 

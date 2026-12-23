@@ -1180,8 +1180,10 @@ def test_query_direct_porter_stemming_and_empty_unrelated(project_dir: Path) -> 
 
     stem_cache = _text(_ok("query", "-c", "caching"))
     assert stem_cache.count("[mementic:") == 1
-    assert "- Redis Caching Layer:" in stem_cache
-    assert "- Cache Invalidation Policy:" in stem_cache
+    assert re.search(r"^- \[\d{4}-\d{2}-\d{2}\] Redis Caching Layer:", stem_cache, re.MULTILINE)
+    assert re.search(
+        r"^- \[\d{4}-\d{2}-\d{2}\] Cache Invalidation Policy:", stem_cache, re.MULTILINE
+    )
     assert "never-cache-secrets-in-plaintext" in stem_cache
 
     stem_decide = _text(_ok("query", "-c", "decide"))
