@@ -23,10 +23,7 @@ does not contain.
 
 ### 2. Ground yourself
 
-Run `uv run mementic query keywords --compact <5-12 narrow terms>` and echo the
-`[mementic: ...]` line. Before reading a file, run
-`uv run mementic query file <path> --compact`. Read the spec in full, then the
-code each acceptance criterion touches.
+Read the spec in full, then the code each acceptance criterion touches.
 
 ### 3. Draft the vertical slices
 
@@ -87,8 +84,6 @@ Write `.agents/specs/<NN>_<slug>.plan.md`:
 **Status:** ready
 **Generated:** <YYYY-MM-DD>
 **Ref:** <git sha planned against>
-
-[mementic: ...]
 
 ## Tickets
 

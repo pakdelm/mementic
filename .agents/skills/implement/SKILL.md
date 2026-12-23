@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement one spec, plan ticket, or focused change in the current workspace with TDD, mementic constraints, the project gates, and a reviewer pass.
+description: Implement one spec, plan ticket, or focused change in the current workspace with TDD, the project gates, and a reviewer pass.
 disable-model-invocation: true
 ---
 
@@ -26,11 +26,8 @@ the tickets whose blockers are all done. Do not skip a blocker.
 
 ### 2. Ground yourself
 
-Run `uv run mementic query keywords --compact <5-12 narrow terms>` and echo the
-`[mementic: ...]` line. Before opening any file, run
-`uv run mementic query file <path> --compact`. Cite every constraint you apply or
-reject as `[mementic: <id>]`. If the plan lists decisions, read them instead of
-re-deriving them.
+Read the spec, plan, and code you will change. If the plan lists decisions, read
+them instead of re-deriving them.
 
 ### 3. Agree the seams
 
@@ -76,12 +73,10 @@ Launch the `reviewer` subagent in slice mode with:
 ```
 Mode: slice
 Worktree: <repository root>
-MAIN (mementic workdir): <repository root>
 Spec: <spec or plan path>
 Acceptance criteria under review: <verbatim>
 Change set: uncommitted changes in the worktree
 Implementer report: <your summary>
-Mementic constraints in play: [mementic: <id>] ...
 ```
 
 Fix every `critical` and `warning` finding. `nit` findings are optional. If the
@@ -95,17 +90,10 @@ Load the `git-commit` skill and follow it. Never commit, amend, push, or force-p
 without explicit user approval. Autonomous spec runs are the exception, and those
 are owned by `spec-lead`, not by this skill.
 
-### 8. Record decisions and report
-
-If the work settled a durable decision that is not yet in mementic, record it with
-`uv run mementic add decision "<title>" -r "<rationale>"`. If you are working
-inside a `spec-lead` worktree, leave decision recording to the spec-lead.
-
-Report:
+### 8. Report
 
 ```
 Target: <spec / plan / ticket>
-[mementic: ...]
 ACs:
 - [x] <criterion> — tests/...::test_name
 Files changed: <path> — <why>

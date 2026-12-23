@@ -1,6 +1,6 @@
 ---
 name: to-spec
-description: Turn the current conversation into a spec under .agents/specs/ without interviewing, using the project template, mementic decisions, and agreed test seams.
+description: Turn the current conversation into a spec under .agents/specs/ without interviewing, using the project template, settled design decisions, and agreed test seams.
 disable-model-invocation: true
 ---
 
@@ -16,11 +16,8 @@ answer.
 
 ## Process
 
-1. **Ground yourself.** Run
-   `uv run mementic query keywords --compact <5-12 narrow terms>` and echo the
-   `[mementic: ...]` line. Before reading a file, run
-   `uv run mementic query file <path> --compact`. Read the relevant existing
-   specs and the project template at `.agents/specs/00_template.md`.
+1. **Ground yourself.** Read the relevant existing specs and the project template
+   at `.agents/specs/00_template.md`.
 
 2. **Extract the settled design.** From the conversation and the codebase, write
    down:
@@ -66,7 +63,7 @@ answer.
    ## Technical Notes
 
    Affected modules, interfaces, data or schema changes, constraints, test seams,
-   and implementation decisions. Reference related specs and mementic IDs.
+   and implementation decisions. Reference related specs by filename.
    ```
 
    Add any of these only when they add information the sections above do not
@@ -79,12 +76,7 @@ answer.
    schema, or type shape); inline only the decision-bearing part and say it came
    from a prototype.
 
-7. **Record new decisions.** If the conversation settled a durable decision that
-   is not yet in mementic, record it with
-   `uv run mementic add decision "<title>" -r "<rationale>"` and cite the ID in
-   the spec. Do not duplicate an existing decision; query first.
-
-8. **Publish locally.** Write the spec file. Do not open a GitHub issue and do not
+7. **Publish locally.** Write the spec file. Do not open a GitHub issue and do not
    post the spec to an external tracker. Report the path and the next step:
    `/to-tickets <NN>` for a ticket graph, or `/ship <NN>` for autonomous delivery.
 
@@ -92,7 +84,7 @@ answer.
 
 - One spec per feature or coherent change. Do not bundle unrelated work.
 - Every acceptance criterion must be observable and testable.
-- Reference related specs by filename and mementic entries by ID.
+- Reference related specs by filename.
 - If this spec supersedes an earlier one, say so in the Summary and link the old
   spec.
 - Keep the spec in `.agents/specs/` unless the user explicitly asks otherwise.
