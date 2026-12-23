@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spec 58: stop silently dropping live entries with missing `--entity` paths from `mementic query -c`, `mementic query --json`, and `mementic query keywords` (reversing Spec 50/51 dead-path filtering), returning all matching live entries and annotating absent displayed paths with `(missing)` in text packs.
 - Spec 60: `mementic query --help` documents free-text usage and `-c`/`--compact`, and `mementic query file` / `query files` truncate long `bound:` path lists (the `(matched: ...)` suffix stays complete).
 - Spec 59: down-rank stale entries with missing paths in `mementic query` context packs (graduated path-liveness scaling for decisions, all-missing-only demotion for constraints) and prefix compact decision lines with `[YYYY-MM-DD]` UTC dates.
+- Spec 64: keyword context packs (`mementic query -c` and `mementic query keywords`) omit the redundant `## Architectural Context for:` header line, while keeping the `[mementic: ...]` summary line, Rich panel titles, and recency-fallback `## Architectural Context` heading unchanged.
 
 ### Deprecated
 

@@ -2117,3 +2117,82 @@ class TestQueryStalenessAndDates:
         assert "Delegated authentication for clients" in output
         assert "[2026-10-19]" not in output
         assert "[2024-01-01]" not in output
+
+
+class TestKeywordHeaderOmission:
+    """End-to-end CLI verification for Spec 64 keyword-pack header omission."""
+
+    def test_query_compact_omits_redundant_header(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """query -c omits the redundant header while keeping [mementic: ...] summary."""
+        monkeypatch.chdir(tmp_path)
+        store = _make_store()
+        _seed_constraint(
+            store,
+            "c-cache",
+            description="All caching adapters must expose bounded TTL configuration",
+            created_at="2026-10-20T00:00:00Z",
+        )
+        _seed_decision(
+            store,
+            "d-cache",
+            title="Redis cluster caching",
+            rationale="Use Redis cluster for shared low-latency caching across workers",
+            created_at="2026-10-20T00:00:00Z",
+        )
+        paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
+
+        with (
+            patch("mementic.cli.context.resolve_paths", return_value=paths),
+            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
+        ):
+            result = runner.invoke(app, ["query", "-c", "caching"])
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        output = _strip_ansi(result.stdout)
+        assert output.count("[mementic:") == 1
+        assert "[mementic: 1 of 1 constraints, 1 of 1 decisions | caching]" in output
+        assert "## Architectural Context for:" not in output
+        assert "### Constraints (MUST follow)" in output
+        assert "### Relevant Decisions" in output
+        assert "(#c-cache)" in output
+        assert "(#d-cache)" in output
+
+    def test_query_keywords_panel_omits_redundant_header(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Non-compact query keywords omits the redundant header and keeps the Rich panel title."""
+        monkeypatch.chdir(tmp_path)
+        store = _make_store()
+        _seed_constraint(
+            store,
+            "c-cache",
+            description="All caching adapters must expose bounded TTL configuration",
+            created_at="2026-10-20T00:00:00Z",
+        )
+        _seed_decision(
+            store,
+            "d-cache",
+            title="Redis cluster caching",
+            rationale="Use Redis cluster for shared low-latency caching across workers",
+            created_at="2026-10-20T00:00:00Z",
+        )
+        paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
+
+        with (
+            patch("mementic.cli.context.resolve_paths", return_value=paths),
+            patch("mementic.cli.context.resolve_store", return_value=nullcontext(store)),
+        ):
+            result = runner.invoke(app, ["query", "keywords", "caching"])
+
+        assert result.exit_code == 0, f"stderr: {result.stderr}"
+        output = _strip_ansi(result.stdout)
+        assert output.count("[mementic:") == 1
+        assert "[mementic: 1 of 1 constraints, 1 of 1 decisions | caching]" in output
+        assert "Context pack: caching" in output
+        assert "Architectural Context for:" not in output
+        assert "Constraints (MUST follow)" in output
+        assert "Relevant Decisions" in output
+        assert "(#c-cache)" in output
+        assert "(#d-cache)" in output
