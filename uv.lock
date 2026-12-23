@@ -318,7 +318,7 @@ wheels = [
 
 [[package]]
 name = "mementic"
-version = "0.5.7"
+version = "0.5.8"
 source = { editable = "." }
 dependencies = [
     { name = "rich" },
