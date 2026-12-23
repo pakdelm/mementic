@@ -9,42 +9,29 @@ This is a Python project.
 - When running in Antigravity (`agy`), apply `.agent/rules/agy-adapters.md` for subagent definitions, workspace isolation, GitHub MCP bindings, and Linux `.venv-linux` commands.
 
 <!-- mementic:start -->
-## Mementic Memory (HARD CONSTRAINT — ALWAYS ACTIVE)
+## Mementic Memory
 
-This project keeps its architectural rules in a local graph (`.mementic/`).
-Run every mementic command from the directory that contains `.mementic`; if
-your CWD is a subdirectory, `cd` to that directory first. Entity paths are
-relative to it: `src/auth.py` in a single-repo project,
-or `repo-a/src/auth.py` from a multi-repo workspace root.
+Architectural rules live in `.mementic/`. Run `mementic` from the directory
+owning `.mementic/` (or `uv run mementic ...`); `--entity` paths are relative
+to it. Skip Mementic for non-code messages (meta discussion, ops, acks).
 
-These steps apply to code work — reading, searching, editing, or making
-architectural claims. Messages that trigger none of those (acknowledgements,
-ops commands, meta discussion) need no query.
+1. **Query once.** Before the first file read, search, or code decision of a
+   code task, run `mementic query -c <topic>`. Re-query only on an unrelated
+   domain switch or after context compaction.
+2. **Validate & check.** Follow active constraints. Before reporting a code
+   change done, run `mementic check --base origin/main` (or the branch's base
+   ref): it lists live rules touched by the diff and does not verify code.
+3. **Propose durable rules only.** Never write to the graph inline. Only when a
+   task establishes a durable architectural invariant or rejects an alternative
+   a skilled developer might re-propose (never slice-level choices, local
+   refactors, or linter/type-checker rules), check `mementic history` before
+   re-proposing a retired rule, then propose the exact entry (text, why,
+   optional scope) at task end via a brief user prompt (interactive
+   Approve/Skip if available; in autonomous runs, list it in the final summary
+   without blocking). Run `mementic add decision`, `mementic add constraint`,
+   or `mementic deprecate` only after approval or an explicit user request
+   (pass optional `--entity` / `-e PATH` only for file- or directory-scoped
+   rules).
 
-1. **Query.** Before the first file read, search, or code decision of a task,
-   run `mementic query -c <topic or question>` (retry as
-   `uv run mementic <command>` if `mementic` is not on PATH). Re-query when
-   the task shifts to a new module, domain, or file area; after recording an
-   entry; and after context compaction. For multi-topic requests, run one
-   focused query per sub-task. Echo the `[mementic: ...]` summary line
-   verbatim in your response — it is the auditable trace of what mementic
-   contributed.
-2. **Validate & check.** Do not write code that violates an active constraint.
-   Cite every entity you apply or reject as `[mementic: <id>]`. Before you
-   report a change done, run `mementic check --base origin/main` (or the
-   branch's base ref): it lists the live rules the diff touches, and
-   does not verify the change.
-3. **Record inline.** When you make a decision or establish a rule, run
-   `mementic add decision TITLE -r "..."` or
-   `mementic add constraint DESC` immediately — no gate (pass optional
-   `--entity` / `-e PATH` only for file- or directory-scoped rules). Deprecate
-   superseded rules with `mementic deprecate ID... -r "reason"`. Before
-   re-adding content, check `mementic history <id>` — tombstones carry
-   reasons and successor chains.
-
-The pack replaces reading ADRs, specs, and instruction files wholesale; it
-does not replace reading the code you are about to edit. If mementic fails,
-state the error, fall back to targeted reads (grep first), and report it.
-Re-query at task boundaries and after graph writes: constraints change
-between sessions, and an earlier pack may be stale.
+If `mementic` fails, report the error and fall back to targeted reads.
 <!-- mementic:end -->

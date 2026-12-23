@@ -155,8 +155,9 @@ def test_init_writes_agents_md_enforcement_block(bare_dir: Path) -> None:
     agents_md = bare_dir / "AGENTS.md"
     assert agents_md.exists()
     content = agents_md.read_text(encoding="utf-8")
-    assert "Mementic Memory" in content
-    assert "ALWAYS ACTIVE" in content
+    assert "## Mementic Memory" in content
+    assert "<!-- mementic:start -->" in content
+    assert "ALWAYS ACTIVE" not in content
 
 
 def test_init_second_run_updates_section_in_place(bare_dir: Path) -> None:

@@ -50,9 +50,10 @@ def test_load_template_contains_markers() -> None:
 
 
 def test_load_template_contains_heading() -> None:
-    """The loaded template contains the enforcement heading."""
+    """The loaded template contains the clean enforcement heading without shouting."""
     template = load_template()
-    assert "## Mementic Memory (HARD CONSTRAINT" in template
+    assert "## Mementic Memory" in template.splitlines()
+    assert "HARD CONSTRAINT" not in template
 
 
 def test_load_template_contains_cli_commands() -> None:
@@ -82,16 +83,40 @@ def test_load_template_omits_mandatory_file_gate_and_notes_optional_entity() -> 
 def test_load_template_uses_unified_query_command() -> None:
     """The query guidance uses unified mementic query instead of query keywords."""
     template = load_template()
-    assert "mementic query -c <topic or question>" in template
+    assert "mementic query -c <topic>" in template
     assert "query keywords" not in template
 
 
 def test_load_template_keeps_three_steps_within_line_budget() -> None:
-    """The three numbered steps survive inside the approved 44-line budget."""
+    """The three numbered steps survive inside the approved 28-line budget."""
     template = load_template()
 
     assert re.findall(r"(?m)^(\d+)\.", template) == ["1", "2", "3"]
-    assert len(template.splitlines()) <= 44
+    assert len(template.splitlines()) <= 28
+
+
+def test_load_template_enforces_quiet_human_gated_contract() -> None:
+    """The template omits noisy echoes/inline writes and gates graph mutations."""
+    template = load_template()
+
+    for forbidden in (
+        "Record inline",
+        "no gate",
+        "Echo the",
+        "Cite every",
+        "per sub-task",
+        "after recording an entry",
+        "ask_question",
+        "AskUserQuestion",
+    ):
+        assert forbidden not in template, f"Unexpected stale wording: {forbidden}"
+
+    assert "Never write to the graph inline" in template
+    assert "text, why," in template
+    assert "optional scope" in template
+    assert "Approve/Skip" in template
+    assert "without blocking" in template
+    assert template.index("mementic history") < template.index("only after approval")
 
 
 def test_enforcement_commands_resolve_in_lazy_commands() -> None:
@@ -131,7 +156,7 @@ def test_sync_appends_to_existing_preserving_user_content(tmp_path: Path) -> Non
     assert "Appended" in result
     content = md.read_text(encoding="utf-8")
     assert content.startswith("# My Project\n\nSome user rules.\n")
-    assert "## Mementic Memory (HARD CONSTRAINT" in content
+    assert "## Mementic Memory" in content
 
 
 def test_sync_replaces_between_markers_preserving_surrounding_content(
