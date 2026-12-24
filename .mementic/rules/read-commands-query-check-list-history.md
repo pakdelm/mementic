@@ -3,7 +3,7 @@ mementic: "0.1"
 kind: rule
 created_at: "2026-12-23"
 ---
-Read commands (query, check, list, history, log, status, skill) must never mutate .mementic/graph.db or create .mementic/ or AGENTS.md.
+Read commands (query, check, list, history, status, skill) must never mutate .mementic/, write disk caches, or create .mementic/ or AGENTS.md.
 
 ## Why
-Keep Mementic zero-LLM, zero-API-key, zero-cloud, and deterministic by storing decisions, constraints, paths, and deprecations in raw sqlite3 (schema v5) with derived liveness (no status column).
+Keep read paths side-effect free so mementic works safely in read-only checkouts, CI, and linked Git worktrees.

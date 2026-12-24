@@ -9,4 +9,4 @@ scope:
 Internal data containers must be keyword-only dataclasses; Pydantic is reserved for validation boundaries and must not return as a runtime CLI dependency.
 
 ## Why
-Distribute via uv tool install git+https://github.com/pakdelm/mementic.git and GitHub Releases (no PyPI yet) with only rich and typer at runtime; keep mementic/text.py Rich-free and ASCII/UTF-8 safe for Windows cp1252.
+Distribute via uv tool install git+https://github.com/pakdelm/mementic.git and GitHub Releases (no PyPI yet) with only PyYAML, rich, and typer at runtime; keep mementic/text.py Rich-free and ASCII/UTF-8 safe for Windows cp1252.
