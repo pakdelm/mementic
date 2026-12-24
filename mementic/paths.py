@@ -16,6 +16,8 @@ from pathlib import Path
 
 MEMORY_DIR_NAME: str = ".mementic"
 GRAPH_DB_NAME: str = "graph.db"
+RULES_DIR_NAME: str = "rules"
+ARCHIVE_DIR_NAME: str = "archive"
 
 _SOURCE_EXTENSIONS: frozenset[str] = frozenset(
     {
@@ -216,6 +218,30 @@ def graph_db_path(base_dir: Path) -> Path:
     return memory_dir(base_dir) / GRAPH_DB_NAME
 
 
+def rules_dir(base_dir: Path) -> Path:
+    """Return the active rules directory under ``base_dir``.
+
+    Args:
+        base_dir: Directory that owns the rules store.
+
+    Returns:
+        Path to ``rules`` inside the memory directory.
+    """
+    return memory_dir(base_dir) / RULES_DIR_NAME
+
+
+def archive_dir(base_dir: Path) -> Path:
+    """Return the archived rules directory under ``base_dir``.
+
+    Args:
+        base_dir: Directory that owns the rules store.
+
+    Returns:
+        Path to ``archive`` inside the memory directory.
+    """
+    return memory_dir(base_dir) / ARCHIVE_DIR_NAME
+
+
 def display_path(path: Path, base_dir: Path) -> str:
     """Return ``path`` as it should appear in CLI output.
 
@@ -283,24 +309,25 @@ def _resolved_for_compare(path: Path) -> Path:
 
 
 def _owning_graph_dir(absolute: Path, base_dir: Path) -> Path | None:
-    """Return the nearest directory around ``absolute`` that owns a graph.
+    """Return the nearest directory around ``absolute`` that owns a store.
 
     The walk starts at the target itself, so a directory input is checked as a
     directory, and moves to its parents up to the filesystem root. The nearest
-    directory whose ``.mementic/graph.db`` exists owns the path, and it is the
-    current graph only when it is ``base_dir`` itself. A path owned by any
-    other graph -- a sibling, a nested graph, or a graph in an ancestor of
-    ``base_dir`` -- is foreign. A path that no directory owns is left alone. A
-    ``.mementic`` directory without ``graph.db`` does not own anything.
+    directory whose ``.mementic/rules/`` directory or ``.mementic/graph.db``
+    file exists owns the path, and it is the current store only when it is
+    ``base_dir`` itself. A path owned by any other store -- a sibling, a nested
+    store, or a store in an ancestor of ``base_dir`` -- is foreign. A path that
+    no directory owns is left alone. An empty ``.mementic`` directory without
+    ``rules/`` or ``graph.db`` does not own anything.
 
     Args:
         absolute: Normalized absolute target path; the target need not exist.
-        base_dir: Directory that owns the current invocation's graph.
+        base_dir: Directory that owns the current invocation's store.
 
     Returns:
-        The nearest directory whose ``.mementic/graph.db`` exists and is not
-        ``base_dir``, or ``None`` when no other directory on the path owns a
-        graph.
+        The nearest directory whose ``.mementic/rules/`` or
+        ``.mementic/graph.db`` exists and is not ``base_dir``, or ``None``
+        when no other directory on the path owns a store.
     """
     resolved_base = _resolved_for_compare(base_dir)
     candidate = absolute
@@ -308,7 +335,7 @@ def _owning_graph_dir(absolute: Path, base_dir: Path) -> Path | None:
         resolved_candidate = _resolved_for_compare(candidate)
         if resolved_candidate == resolved_base:
             return None
-        if graph_db_path(candidate).exists():
+        if rules_dir(candidate).is_dir() or graph_db_path(candidate).exists():
             return candidate
         parent = candidate.parent
         if parent == candidate:
@@ -380,6 +407,16 @@ class ProjectPaths:
     def graph_db(self) -> Path:
         """Return the graph database path under the store root."""
         return self.memory_path / GRAPH_DB_NAME
+
+    @property
+    def rules_dir(self) -> Path:
+        """Return the active rules directory under the store root."""
+        return rules_dir(self.store_root)
+
+    @property
+    def archive_dir(self) -> Path:
+        """Return the archived rules directory under the store root."""
+        return archive_dir(self.store_root)
 
     @property
     def agents_md(self) -> Path:
