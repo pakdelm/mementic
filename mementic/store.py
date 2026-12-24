@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import itertools
 import json
 import os
 import posixpath
@@ -417,27 +418,14 @@ def _atomic_write_text(path: Path, content: str) -> None:
 
 def _next_archive_path(archive_dir: Path, slug: str, deprecated_at: str) -> Path:
     """Return a non-colliding archive file path for ``slug``."""
-    base_candidate = archive_dir / f"{slug}.md"
-    if not base_candidate.exists():
-        return base_candidate
     date_match = _ISO_DATE_PREFIX_RE.match(deprecated_at.strip())
-    if date_match is not None:
-        date_suffix = date_match.group(1)
-        dated = archive_dir / f"{slug}-{date_suffix}.md"
-        if not dated.exists():
-            return dated
-        counter = 2
-        while True:
-            numbered = archive_dir / f"{slug}-{date_suffix}-{counter}.md"
-            if not numbered.exists():
-                return numbered
-            counter += 1
-    counter = 2
-    while True:
-        numbered = archive_dir / f"{slug}-{counter}.md"
-        if not numbered.exists():
-            return numbered
-        counter += 1
+    prefix = f"{slug}-{date_match.group(1)}" if date_match is not None else slug
+    candidates = itertools.chain(
+        [archive_dir / f"{slug}.md"],
+        [archive_dir / f"{prefix}.md"] if date_match is not None else [],
+        (archive_dir / f"{prefix}-{n}.md" for n in itertools.count(2)),
+    )
+    return next(path for path in candidates if not path.exists())
 
 
 class RuleStore:
