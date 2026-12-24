@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 from mementic.text import sanitize
 
 if TYPE_CHECKING:
-    from mementic.store import MementicStore
+    from mementic.models import Rule
+    from mementic.store import MementicStore, RuleStore
 
 MIN_PREFIX_LENGTH: int = 3
 DEFAULT_REF_KINDS: tuple[str, ...] = ("decision", "constraint")
@@ -159,3 +160,94 @@ def resolve_store_refs(
         for kind, entry_id, label in store.list_ref_entries(kinds=kinds)
     ]
     return [resolve_slug_ref(ref, candidates, min_prefix_length=min_prefix_length) for ref in refs]
+
+
+def _rule_candidate_kind(rule: Rule) -> str:
+    """Return a display kind label that distinguishes archived rules from active ones."""
+    return f"{rule.kind} (archived)" if rule.archived else rule.kind
+
+
+def resolve_rule_ref(
+    store: RuleStore,
+    ref: str,
+    *,
+    include_archived: bool = False,
+    min_prefix_length: int = MIN_PREFIX_LENGTH,
+) -> Rule:
+    """Resolve one exact slug or unique case-insensitive prefix against ``store``.
+
+    Args:
+        store: Plain-text :class:`RuleStore` to read candidate rules from.
+        ref: User-supplied slug or slug prefix.
+        include_archived: When ``True``, include archived rules alongside active
+            rules.
+        min_prefix_length: Minimum prefix length required for non-exact
+            prefix matching.
+
+    Returns:
+        The uniquely matching :class:`Rule`.
+
+    Raises:
+        AmbiguousRefError: If ``ref`` matches multiple rules.
+        ValueError: If ``ref`` is too short for prefix matching or matches no
+            rule.
+    """
+    return resolve_rule_refs(
+        store,
+        [ref],
+        include_archived=include_archived,
+        min_prefix_length=min_prefix_length,
+    )[0]
+
+
+def resolve_rule_refs(
+    store: RuleStore,
+    refs: Sequence[str],
+    *,
+    include_archived: bool = False,
+    min_prefix_length: int = MIN_PREFIX_LENGTH,
+) -> list[Rule]:
+    """Resolve a batch of rule slugs or unique prefixes with one store scan.
+
+    Args:
+        store: Plain-text :class:`RuleStore` to read candidate rules from.
+        refs: Sequence of slugs or slug prefixes to resolve.
+        include_archived: When ``True``, include archived rules alongside active
+            rules.
+        min_prefix_length: Minimum prefix length required for non-exact
+            prefix matching.
+
+    Returns:
+        List of resolved :class:`Rule` objects aligned with ``refs``.
+
+    Raises:
+        AmbiguousRefError: If any item in ``refs`` matches multiple rules.
+        ValueError: If any item in ``refs`` is too short for prefix matching or
+            matches no rule.
+    """
+    if not refs:
+        return []
+    rules = store.list_rules(archived=False)
+    if include_archived:
+        rules.extend(store.list_rules(archived=True))
+
+    candidates: list[RefCandidate] = []
+    by_key: dict[tuple[str, str], Rule] = {}
+    for rule in rules:
+        kind_label = _rule_candidate_kind(rule)
+        candidates.append(RefCandidate(kind=kind_label, id=rule.id, title=rule.statement))
+        by_key[(kind_label, rule.id)] = rule
+
+    resolved: list[Rule] = []
+    for ref in refs:
+        match = resolve_slug_ref(ref, candidates, min_prefix_length=min_prefix_length)
+        if match is None:
+            cleaned = _flatten_label(ref)
+            if len(ref.strip()) < min_prefix_length:
+                raise ValueError(
+                    f"Rule reference '{cleaned}' is too short; pass an exact slug "
+                    f"or a prefix of at least {min_prefix_length} characters."
+                )
+            raise ValueError(f"Rule '{cleaned}' not found.")
+        resolved.append(by_key[(match.kind, match.id)])
+    return resolved

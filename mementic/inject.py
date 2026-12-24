@@ -107,6 +107,29 @@ def _ignore_pattern(line: str) -> str | None:
     return pattern.rstrip("/")
 
 
+def is_memory_dir_gitignored(base_dir: Path) -> bool:
+    """Return ``True`` when ``base_dir / '.gitignore'`` ignores ``.mementic/``.
+
+    Read-only: never creates or modifies ``.gitignore``. Returns ``False`` when
+    ``.gitignore`` does not exist, cannot be read, or only ignores sub-paths
+    such as ``/.mementic/graph.db*``.
+
+    Args:
+        base_dir: Directory that owns ``.mementic/``.
+
+    Returns:
+        ``True`` if an active ignore rule covers ``.mementic/``.
+    """
+    gitignore = base_dir / ".gitignore"
+    if not gitignore.is_file():
+        return False
+    try:
+        content = _read_text_preserving_newlines(gitignore)
+    except OSError:
+        return False
+    return any(_ignore_pattern(line) == MEMORY_DIR_NAME for line in content.splitlines())
+
+
 def sync_gitignore(base_dir: Path, *, label: str | None = None) -> str | None:
     """Ensure the memory directory is ignored by Git.
 

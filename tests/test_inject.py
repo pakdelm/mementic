@@ -13,6 +13,7 @@ from mementic.cli import _LAZY_COMMANDS
 from mementic.inject import (
     END_MARKER,
     START_MARKER,
+    is_memory_dir_gitignored,
     list_bundled_skills,
     load_skill,
     load_template,
@@ -575,3 +576,38 @@ def test_bundled_mementic_extract_commands_and_workflow() -> None:
         "mementic list constraints -n 0 -c",
     ):
         assert required_token in text, f"SKILL.md missing required guidance token: {required_token}"
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (None, False),
+        ("", False),
+        ("*.pyc\n.venv/\n", False),
+        ("# .mementic/\n", False),
+        ("!.mementic/\n", False),
+        ("/.mementic/graph.db*\n", False),
+        (".mementic/\n", True),
+        ("/.mementic/\n", True),
+        (".mementic\n", True),
+        ("/.mementic\n", True),
+        (".mementic/**\n", True),
+        ("**/.mementic/\n", True),
+    ],
+)
+def test_is_memory_dir_gitignored_read_only(
+    tmp_path: Path,
+    content: str | None,
+    expected: bool,
+) -> None:
+    """is_memory_dir_gitignored detects .mementic/ ignores without mutating .gitignore."""
+    gitignore = tmp_path / ".gitignore"
+    if content is not None:
+        gitignore.write_text(content, encoding="utf-8")
+
+    assert is_memory_dir_gitignored(tmp_path) is expected
+
+    if content is None:
+        assert not gitignore.exists()
+    else:
+        assert gitignore.read_text(encoding="utf-8") == content

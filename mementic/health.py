@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from mementic.inject import START_MARKER
+from mementic.inject import START_MARKER, is_memory_dir_gitignored
+from mementic.paths import archive_dir as default_archive_dir
+from mementic.paths import rules_dir as default_rules_dir
+from mementic.store import RuleFormatError, RuleStore
 
 if TYPE_CHECKING:
     from mementic.store import MementicStore
@@ -20,8 +23,11 @@ class HealthItem:
     """A single health check result."""
 
     label: str
-    status: Literal["ok", "fail"]
+    status: Literal["ok", "warn", "fail"]
     hint: str = ""
+
+
+HealthReport = list[HealthItem]
 
 
 def _graph_item(graph: MementicStore | None) -> HealthItem:
@@ -82,3 +88,76 @@ def check_health(
         One HealthItem per check.
     """
     return [_graph_item(graph), _instructions_item(repo_path)]
+
+
+def _rules_item(resolved_rules_dir: Path, resolved_archive_dir: Path) -> HealthItem:
+    """Check that ``.mementic/rules/`` exists and parses cleanly via ``RuleStore``."""
+    if not resolved_rules_dir.is_dir():
+        return HealthItem(
+            label="Rules",
+            status="fail",
+            hint=(
+                "Rules directory '.mementic/rules/' not found. Run 'mementic init' "
+                "here, or cd to the directory that owns .mementic."
+            ),
+        )
+    try:
+        stats = RuleStore(resolved_rules_dir, resolved_archive_dir).stats()
+    except (RuleFormatError, OSError) as exc:
+        return HealthItem(
+            label="Rules",
+            status="fail",
+            hint=f"Could not load rules: {exc}",
+        )
+    summary = f"{stats['rules']} rules, {stats['rejected']} rejected, {stats['archived']} archived"
+    if stats["rules"] > 0 or stats["rejected"] > 0 or stats["archived"] > 0:
+        return HealthItem(label="Rules", status="ok", hint=summary)
+    return HealthItem(
+        label="Rules",
+        status="ok",
+        hint=f"{summary}. Record rules with 'mementic add'.",
+    )
+
+
+def _gitignore_item(base_dir: Path) -> HealthItem:
+    """Warn without mutating if ``.gitignore`` still ignores ``.mementic/``."""
+    if is_memory_dir_gitignored(base_dir):
+        return HealthItem(
+            label="Gitignore",
+            status="warn",
+            hint=(
+                ".gitignore ignores .mementic/; remove '.mementic/' from .gitignore "
+                "so rules are tracked in Git."
+            ),
+        )
+    return HealthItem(
+        label="Gitignore",
+        status="ok",
+        hint=".mementic/ is not ignored by .gitignore.",
+    )
+
+
+def check_rules_health(
+    base_dir: Path,
+    *,
+    rules_dir: Path | None = None,
+    archive_dir: Path | None = None,
+) -> HealthReport:
+    """Run health checks against a plain-text rules store.
+
+    Args:
+        base_dir: Repository root owning ``.mementic/`` and ``AGENTS.md``.
+        rules_dir: Optional override for the active rules directory.
+        archive_dir: Optional override for the archived rules directory.
+
+    Returns:
+        List of :class:`HealthItem` results for rules, ``.gitignore``, and
+        ``AGENTS.md`` instructions.
+    """
+    resolved_rules_dir = rules_dir if rules_dir is not None else default_rules_dir(base_dir)
+    resolved_archive_dir = archive_dir if archive_dir is not None else default_archive_dir(base_dir)
+    return [
+        _rules_item(resolved_rules_dir, resolved_archive_dir),
+        _gitignore_item(base_dir),
+        _instructions_item(base_dir),
+    ]
