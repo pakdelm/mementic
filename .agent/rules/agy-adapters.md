@@ -44,12 +44,6 @@ shell sessions, and `Workspace: "share"` worktrees start without a virtualenv):
 
 - **In a `Workspace: "share"` worktree (`WT`):** during Phase 0 (`spec-lead` / `integrator`),
   create the worktree's virtualenv with `UV_PROJECT_ENVIRONMENT=.venv-linux uv sync`
-  (not bare `uv sync`). Then run all project gates in `WT` via `.venv-linux/bin/<tool>` or
-  `UV_PROJECT_ENVIRONMENT=.venv-linux uv run --no-sync <tool>` (`pytest`, `ruff`, `mypy`).
-- **Worktree limitation for `.mementic/graph.db`:** `.mementic/graph.db` is gitignored and
-  exists only in `MAIN` (not inside `Workspace: "share"` worktrees `WT`). Any
-  `AGENTS.md`-triggered `mementic` query therefore runs from `MAIN` via
-  `cd <MAIN> && .venv-linux/bin/mementic ...` (or
-  `UV_PROJECT_ENVIRONMENT=.venv-linux uv run --no-sync mementic ...`). Skip
-  `mementic check` inside `WT` rather than failing on a missing graph until Spec 69 Track 2A
-  makes `.mementic/` Git-tracked.
+  (not bare `uv sync`). Then run all project gates and `mementic` commands in `WT` via
+  `.venv-linux/bin/<tool>` or `UV_PROJECT_ENVIRONMENT=.venv-linux uv run --no-sync <tool>`
+  (`pytest`, `ruff`, `mypy`, `mementic`).

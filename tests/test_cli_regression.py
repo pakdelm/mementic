@@ -41,6 +41,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _DOC_AND_TEMPLATE_PATHS: tuple[str, ...] = (
     "README.md",
     "SECURITY.md",
+    "AGENTS.md",
+    ".agent/rules/agy-adapters.md",
     "mementic/templates/enforcement.md",
     "mementic/templates/skills/mementic-extract/SKILL.md",
     "docker/sbx-mementic/README.md",
