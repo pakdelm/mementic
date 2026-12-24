@@ -8,14 +8,15 @@ from pathlib import Path
 import pytest
 
 from mementic.paths import (
-    GRAPH_DB_NAME,
+    ARCHIVE_DIR_NAME,
     MEMORY_DIR_NAME,
+    RULES_DIR_NAME,
     ForeignGraphPathError,
     ProjectPaths,
+    archive_dir,
     canonical_entity_path,
     clean_entity_path,
     display_path,
-    graph_db_path,
     memory_dir,
     resolve_base_dir,
     rules_dir,
@@ -23,14 +24,15 @@ from mementic.paths import (
 
 
 def test_name_constants_match_layout() -> None:
-    """Memory dir name composes into the graph database path."""
+    """Memory dir name composes into the rules and archive directory paths."""
     base = Path("/some/repo")
     assert memory_dir(base) == base / MEMORY_DIR_NAME == base / ".mementic"
-    assert graph_db_path(base) == base / ".mementic" / GRAPH_DB_NAME
+    assert rules_dir(base) == base / ".mementic" / RULES_DIR_NAME
+    assert archive_dir(base) == base / ".mementic" / ARCHIVE_DIR_NAME
 
 
 def test_resolve_base_dir_is_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The graph is anchored at the process CWD."""
+    """The rules store is anchored at the process CWD."""
     monkeypatch.chdir(tmp_path)
 
     assert resolve_base_dir() == tmp_path.resolve()
@@ -39,10 +41,9 @@ def test_resolve_base_dir_is_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_resolve_base_dir_ignores_ancestor_markers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An ancestor .git or .mementic/graph.db does not move the anchor."""
+    """An ancestor .git or .mementic/rules/ does not move the anchor."""
     (tmp_path / ".git").mkdir()
-    (tmp_path / MEMORY_DIR_NAME).mkdir()
-    (tmp_path / MEMORY_DIR_NAME / GRAPH_DB_NAME).write_text("", encoding="utf-8")
+    rules_dir(tmp_path).mkdir(parents=True)
     nested = tmp_path / "repo-a" / "src"
     nested.mkdir(parents=True)
     monkeypatch.chdir(nested)
@@ -52,9 +53,9 @@ def test_resolve_base_dir_ignores_ancestor_markers(
 
 def test_display_path_is_relative_under_base(tmp_path: Path) -> None:
     """Paths under the project render relative to it with / separators."""
-    path = tmp_path / MEMORY_DIR_NAME / GRAPH_DB_NAME
+    path = rules_dir(tmp_path)
 
-    assert display_path(path, tmp_path) == f"{MEMORY_DIR_NAME}/{GRAPH_DB_NAME}"
+    assert display_path(path, tmp_path) == f"{MEMORY_DIR_NAME}/{RULES_DIR_NAME}"
 
 
 def test_display_path_keeps_outside_paths_absolute(tmp_path: Path) -> None:
@@ -83,7 +84,8 @@ def test_project_paths_from_cwd_uses_cwd(tmp_path: Path, monkeypatch: pytest.Mon
 
     assert paths.base_dir == tmp_path.resolve()
     assert paths.store_root == tmp_path.resolve()
-    assert paths.graph_db == tmp_path / ".mementic" / "graph.db"
+    assert paths.rules_dir == tmp_path / ".mementic" / "rules"
+    assert paths.archive_dir == tmp_path / ".mementic" / "archive"
     assert paths.agents_md == tmp_path / "AGENTS.md"
 
 
@@ -96,7 +98,8 @@ def test_project_paths_resolves_store_paths_against_store_root(
     paths = ProjectPaths(base_dir=base, store_root=store_root)
 
     assert paths.memory_path == store_root / MEMORY_DIR_NAME
-    assert paths.graph_db == store_root / ".mementic" / "graph.db"
+    assert paths.rules_dir == store_root / ".mementic" / "rules"
+    assert paths.archive_dir == store_root / ".mementic" / "archive"
     assert paths.agents_md == base / "AGENTS.md"
 
 

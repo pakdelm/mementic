@@ -1,4 +1,4 @@
-"""Pure slug and unique-prefix resolution helpers for decisions and constraints."""
+"""Pure slug and unique-prefix resolution helpers for rules."""
 
 from __future__ import annotations
 
@@ -11,10 +11,9 @@ from mementic.text import sanitize
 
 if TYPE_CHECKING:
     from mementic.models import Rule
-    from mementic.store import MementicStore, RuleStore
+    from mementic.store import RuleStore
 
 MIN_PREFIX_LENGTH: int = 3
-DEFAULT_REF_KINDS: tuple[str, ...] = ("decision", "constraint")
 _CONTROL_WS_RE: re.Pattern[str] = re.compile(r"[\t\r\n]+")
 
 
@@ -100,66 +99,6 @@ def resolve_slug_ref(
     if len(matches) == 1:
         return matches[0]
     raise AmbiguousRefError(ref, matches)
-
-
-def resolve_store_ref(
-    store: MementicStore,
-    ref: str,
-    *,
-    kinds: Sequence[str] = DEFAULT_REF_KINDS,
-    min_prefix_length: int = MIN_PREFIX_LENGTH,
-) -> RefCandidate | None:
-    """Resolve a single slug or unique prefix against entries in ``store``.
-
-    Args:
-        store: Open :class:`MementicStore` to read candidates from.
-        ref: User-supplied slug or slug prefix.
-        kinds: Entry kinds to include in candidate lookup.
-        min_prefix_length: Minimum prefix length for non-exact matching.
-
-    Returns:
-        Matching :class:`RefCandidate`, or ``None`` if no entry matches.
-
-    Raises:
-        AmbiguousRefError: If multiple entries match ``ref``.
-        ValueError: If ``kinds`` contains an unsupported entry kind.
-    """
-    return resolve_store_refs(
-        store,
-        [ref],
-        kinds=kinds,
-        min_prefix_length=min_prefix_length,
-    )[0]
-
-
-def resolve_store_refs(
-    store: MementicStore,
-    refs: Sequence[str],
-    *,
-    kinds: Sequence[str] = DEFAULT_REF_KINDS,
-    min_prefix_length: int = MIN_PREFIX_LENGTH,
-) -> list[RefCandidate | None]:
-    """Resolve a batch of slugs or prefixes with one store query.
-
-    Args:
-        store: Open :class:`MementicStore` to read candidates from.
-        refs: Sequence of slugs or slug prefixes to resolve.
-        kinds: Entry kinds to include in candidate lookup.
-        min_prefix_length: Minimum prefix length for non-exact matching.
-
-    Returns:
-        List aligned with ``refs`` containing the resolved
-        :class:`RefCandidate` or ``None`` per item.
-
-    Raises:
-        AmbiguousRefError: If any item in ``refs`` matches multiple entries.
-        ValueError: If ``kinds`` contains an unsupported entry kind.
-    """
-    candidates = [
-        RefCandidate(kind=kind, id=entry_id, title=label)
-        for kind, entry_id, label in store.list_ref_entries(kinds=kinds)
-    ]
-    return [resolve_slug_ref(ref, candidates, min_prefix_length=min_prefix_length) for ref in refs]
 
 
 def _rule_candidate_kind(rule: Rule) -> str:
