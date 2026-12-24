@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 RULE_FORMAT_VERSION: str = "0.1"
 RuleKind = Literal["rule", "rejected"]
+VALID_RULE_KINDS: tuple[RuleKind, ...] = get_args(RuleKind)
 
 
 @dataclass(kw_only=True)

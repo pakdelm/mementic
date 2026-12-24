@@ -14,10 +14,11 @@ from pathlib import Path, PurePosixPath
 from types import TracebackType
 from typing import Any
 
-from mementic.models import RULE_FORMAT_VERSION, Rule, RuleKind
+from mementic.models import RULE_FORMAT_VERSION, VALID_RULE_KINDS, Rule, RuleKind
 
-_VALID_RULE_KINDS: frozenset[str] = frozenset({"rule", "rejected"})
-_FENCE_OPEN_RE: re.Pattern[str] = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# Matches Markdown fenced code block openings (``` or ~~~) so "## " headings
+# inside code examples do not split rule body sections.
+_MARKDOWN_CODE_FENCE_RE: re.Pattern[str] = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _WHY_HEADING_RE: re.Pattern[str] = re.compile(r"^##\s+Why\s*$", re.IGNORECASE)
 _INSTEAD_HEADING_RE: re.Pattern[str] = re.compile(r"^##\s+Instead\s*$", re.IGNORECASE)
 _ISO_DATE_PREFIX_RE: re.Pattern[str] = re.compile(r"^(\d{4}-\d{2}-\d{2})")
@@ -221,7 +222,7 @@ def _parse_body_sections(raw_body: str, path: Path) -> tuple[str, str, str]:
             sections[current].append(line)
             continue
 
-        fence_match = _FENCE_OPEN_RE.match(line)
+        fence_match = _MARKDOWN_CODE_FENCE_RE.match(line)
         if fence_match is not None:
             marker = fence_match.group(1)
             if not (marker[0] == "`" and "`" in line[fence_match.end() :]):
@@ -265,7 +266,7 @@ def _validate_frontmatter(
     raw_kind = data.get("kind", "rule")
     if raw_kind is None:
         raw_kind = "rule"
-    if not isinstance(raw_kind, str) or raw_kind not in _VALID_RULE_KINDS:
+    if not isinstance(raw_kind, str) or raw_kind not in VALID_RULE_KINDS:
         raise RuleFormatError(f"{path}: unknown kind {raw_kind!r} (expected 'rule' or 'rejected')")
     kind: RuleKind = "rejected" if raw_kind == "rejected" else "rule"
 
@@ -554,7 +555,7 @@ class RuleStore:
             ValueError: If the rule already exists (when ``overwrite=False``),
                 ``rule.kind`` is invalid, or ``rule.statement`` is empty.
         """
-        if rule.kind not in _VALID_RULE_KINDS:
+        if rule.kind not in VALID_RULE_KINDS:
             raise ValueError(f"Unknown rule kind {rule.kind!r}; expected 'rule' or 'rejected'")
         if not rule.statement.strip():
             raise ValueError(f"Rule '{rule.id}' statement cannot be empty")

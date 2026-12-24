@@ -294,9 +294,9 @@ workload must provide `python3` (Docker's default agent templates do;
 | `mementic add <statement> --why TEXT [--scope/-e PATH] [--id SLUG]` | Record an active architectural rule in `.mementic/rules/<slug>.md` |
 | `mementic reject <proposal> --why TEXT [--instead TEXT] [--scope/-e PATH] [--id SLUG]` | Record a rejected alternative in `.mementic/rules/<slug>.md` |
 | `mementic deprecate <id...> [-r/--reason REASON]` | Move one or more active rules from `.mementic/rules/` to `.mementic/archive/` with optional reason; IDs accept exact slugs or unique prefixes (min 3 chars) |
-| `mementic history [slug] [-n/--n N] [--offset N] [-c/--compact]` | List archived rules from `.mementic/archive/` (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV), or inspect one rule by exact slug or unique prefix |
+| `mementic history [slug] [-n/--limit N] [-o/--offset N] [-c/--compact]` | List archived rules from `.mementic/archive/` (default 20; `-n 0` = all; `-o`/`--offset` to page; `-c` for TSV), or inspect one rule by exact slug or unique prefix |
 | `mementic check [--base REF]` | Live rules for `git diff`: path-bound matches for changed files plus repo-wide global rules (newest first, capped at 25; informational, exits 0 on matches); `--base REF` diffs against the merge-base with `REF` |
-| `mementic list [--kind rule\|rejected] [--archived] [-n/--n N] [--offset N] [-c/--compact]` | List active (or `--archived`) rules newest-first (default 20; `-n 0` = all; `--offset` to page; `-c` for TSV) |
+| `mementic list [--kind rule\|rejected] [--archived] [-n/--limit N] [-o/--offset N] [-c/--compact]` | List active (or `--archived`) rules newest-first (default 20; `-n 0` = all; `-o`/`--offset` to page; `-c` for TSV) |
 | `mementic status` | Health checklist for `.mementic/rules/`, rule frontmatter validity, `.gitignore`, and `AGENTS.md` |
 | `mementic skill install [--dir/-d PATH]` | Install or update bundled agent skills into `<dir>/<name>/SKILL.md` (default `.agents/skills`; supports `~` expansion; no store required) |
 | `mementic skill show [NAME]` | Print the raw `SKILL.md` of a bundled skill to stdout (default `mementic-extract`; no store required) |
@@ -308,7 +308,7 @@ workload must provide `python3` (Docker's default agent templates do;
   `mementic query -- stats`). Multi-word queries such as
   `mementic query "file permissions"` route to search automatically.
 - **Paging & compact TSV:** Browsing commands (`list`, `history`) page
-  newest-first with `-n`/`--n` (`0` = all) and `--offset`, emit a next-page
+  newest-first with `-n`/`--limit` (`0` = all) and `-o`/`--offset`, emit a next-page
   footer when truncated, render full untruncated slugs in Rich tables, and
   support `-c`/`--compact` for plain tab-separated output.
 - **Short slug prefixes:** Commands taking rule IDs (`deprecate`, `history`)

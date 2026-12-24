@@ -139,6 +139,29 @@ def resolve_rule_ref(
     )[0]
 
 
+def _resolve_one_rule(
+    ref: str,
+    rule_by_candidate: dict[RefCandidate, Rule],
+    *,
+    min_prefix_length: int,
+) -> Rule:
+    """Resolve one slug or prefix against prebuilt candidates, raising on miss."""
+    match = resolve_slug_ref(
+        ref,
+        tuple(rule_by_candidate),
+        min_prefix_length=min_prefix_length,
+    )
+    if match is not None:
+        return rule_by_candidate[match]
+    cleaned = _flatten_label(ref)
+    if len(ref.strip()) < min_prefix_length:
+        raise ValueError(
+            f"Rule reference '{cleaned}' is too short; pass an exact slug "
+            f"or a prefix of at least {min_prefix_length} characters."
+        )
+    raise ValueError(f"Rule '{cleaned}' not found.")
+
+
 def resolve_rule_refs(
     store: RuleStore,
     refs: Sequence[str],
@@ -170,23 +193,11 @@ def resolve_rule_refs(
     if include_archived:
         rules.extend(store.list_rules(archived=True))
 
-    candidates: list[RefCandidate] = []
-    by_key: dict[tuple[str, str], Rule] = {}
-    for rule in rules:
-        kind_label = _rule_candidate_kind(rule)
-        candidates.append(RefCandidate(kind=kind_label, id=rule.id, title=rule.statement))
-        by_key[(kind_label, rule.id)] = rule
-
-    resolved: list[Rule] = []
-    for ref in refs:
-        match = resolve_slug_ref(ref, candidates, min_prefix_length=min_prefix_length)
-        if match is None:
-            cleaned = _flatten_label(ref)
-            if len(ref.strip()) < min_prefix_length:
-                raise ValueError(
-                    f"Rule reference '{cleaned}' is too short; pass an exact slug "
-                    f"or a prefix of at least {min_prefix_length} characters."
-                )
-            raise ValueError(f"Rule '{cleaned}' not found.")
-        resolved.append(by_key[(match.kind, match.id)])
-    return resolved
+    rule_by_candidate = {
+        RefCandidate(kind=_rule_candidate_kind(rule), id=rule.id, title=rule.statement): rule
+        for rule in rules
+    }
+    return [
+        _resolve_one_rule(ref, rule_by_candidate, min_prefix_length=min_prefix_length)
+        for ref in refs
+    ]

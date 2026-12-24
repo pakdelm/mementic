@@ -366,9 +366,12 @@ def test_browse_rejects_negative_paging_options(args: list[str]) -> None:
 
 def test_browse_help_documents_flags() -> None:
     list_help = _text(_ok("list", "--help"))
-    for token in ("--kind", "--archived", "--n", "--offset", "--compact"):
+    for token in ("--kind", "--archived", "--limit", "-n", "--offset", "-o", "--compact"):
         assert token in list_help
 
     history_help = _text(_ok("history", "--help"))
-    for token in ("--n", "--offset", "--compact", "prefix"):
+    for token in ("--limit", "-n", "--offset", "-o", "--compact", "prefix"):
         assert token in history_help
+
+    assert _ok("list", "--limit", "1", "-o", "0", "-c").exit_code == 0
+    assert _ok("history", "--limit", "1", "-o", "0", "-c").exit_code == 0

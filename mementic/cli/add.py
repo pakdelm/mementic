@@ -13,18 +13,18 @@ from mementic.store import RuleFormatError
 
 
 def add(
-    statement: str = typer.Argument(..., help="Architectural rule statement"),
-    why: str = typer.Option(..., "--why", help="Why this rule exists (required)"),
+    statement: str = typer.Argument(..., help="Architectural rule statement."),
+    why: str = typer.Option(..., "--why", help="Why this rule exists."),
     scope: list[str] | None = typer.Option(
         None,
         "--scope",
         "-e",
-        help="Scoped file or directory paths (repeatable, optional)",
+        help="Scoped file or directory path. Repeat to bind multiple paths.",
     ),
     rule_id: str | None = typer.Option(
         None,
         "--id",
-        help="Explicit rule slug (auto-generated from statement if omitted)",
+        help="Explicit rule slug. Auto-generated from statement if omitted.",
     ),
 ) -> None:
     """Record a new active architectural rule in ``.mementic/rules/<slug>.md``."""
@@ -44,23 +44,23 @@ def add(
 
 
 def reject(
-    proposal: str = typer.Argument(..., help="Rejected proposal or approach"),
-    why: str = typer.Option(..., "--why", help="Why this proposal was rejected (required)"),
+    proposal: str = typer.Argument(..., help="Rejected proposal or approach."),
+    why: str = typer.Option(..., "--why", help="Why this proposal was rejected."),
     instead: str = typer.Option(
         "",
         "--instead",
-        help="Recommended alternative approach (optional)",
+        help="Recommended alternative approach.",
     ),
     scope: list[str] | None = typer.Option(
         None,
         "--scope",
         "-e",
-        help="Scoped file or directory paths (repeatable, optional)",
+        help="Scoped file or directory path. Repeat to bind multiple paths.",
     ),
     rule_id: str | None = typer.Option(
         None,
         "--id",
-        help="Explicit rule slug (auto-generated from proposal if omitted)",
+        help="Explicit rule slug. Auto-generated from proposal if omitted.",
     ),
 ) -> None:
     """Record a rejected architectural alternative in ``.mementic/rules/<slug>.md``."""

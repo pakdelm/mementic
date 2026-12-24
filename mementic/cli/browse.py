@@ -14,6 +14,7 @@ from mementic.cli.paging import (
     format_tsv_row,
     slice_page,
 )
+from mementic.models import VALID_RULE_KINDS
 from mementic.refs import AmbiguousRefError, resolve_rule_ref
 from mementic.store import RuleFormatError
 
@@ -26,7 +27,6 @@ if TYPE_CHECKING:
 
 _LIST_COMMAND: str = "mementic list"
 _HISTORY_COMMAND: str = "mementic history"
-_VALID_KINDS: frozenset[str] = frozenset({"rule", "rejected"})
 
 _COL_KIND: str = "Kind"
 _COL_ID: str = "ID"
@@ -44,9 +44,9 @@ def _validate_kind(kind: str | None) -> RuleKind | None:
     if kind is None:
         return None
     normalized = kind.strip().lower()
-    if normalized not in _VALID_KINDS:
+    if normalized not in VALID_RULE_KINDS:
         typer.echo(
-            f"Error: Invalid kind '{kind}'. Valid: {', '.join(sorted(_VALID_KINDS))}",
+            f"Error: Invalid kind '{kind}'. Valid: {', '.join(sorted(VALID_RULE_KINDS))}",
             err=True,
         )
         raise typer.Exit(code=1)
@@ -155,16 +155,17 @@ def list_rules(
     ),
     n: int = typer.Option(
         context.DEFAULT_PAGE_SIZE,
-        "--n",
+        "--limit",
         "-n",
         min=0,
-        help="Number of rules to show (0 for all)",
+        help="Maximum number of rules to show. Pass 0 for all.",
     ),
     offset: int = typer.Option(
         DEFAULT_OFFSET,
         "--offset",
+        "-o",
         min=0,
-        help="Number of newest rules to skip",
+        help="Number of newest rules to skip.",
     ),
     compact: bool = typer.Option(
         False,
@@ -310,22 +311,23 @@ def history(
     slug: str | None = typer.Argument(
         None,
         help=(
-            "Rule slug or unique prefix to inspect "
-            "(min 3 chars, active or archived; omit to list archived rules)"
+            "Rule slug or unique prefix of at least 3 characters, active or archived. "
+            "Omit to list archived rules."
         ),
     ),
     n: int = typer.Option(
         context.DEFAULT_PAGE_SIZE,
-        "--n",
+        "--limit",
         "-n",
         min=0,
-        help="Number of records to show (0 for all)",
+        help="Maximum number of records to show. Pass 0 for all.",
     ),
     offset: int = typer.Option(
         DEFAULT_OFFSET,
         "--offset",
+        "-o",
         min=0,
-        help="Number of records to skip",
+        help="Number of records to skip.",
     ),
     compact: bool = typer.Option(
         False,
