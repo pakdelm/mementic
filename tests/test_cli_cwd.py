@@ -1,4 +1,4 @@
-"""CWD-local graph behavior at the CLI boundary."""
+"""CWD-local rules store behavior at the CLI boundary."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typer.testing import CliRunner, Result
 
 from mementic.cli import app, context
 from mementic.paths import ProjectPaths
-from mementic.store import MementicStore
+from mementic.store import RuleStore
 
 runner = CliRunner()
 
@@ -46,24 +46,28 @@ def _init(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code == 0, _text(result)
 
 
-def _add_decision(title: str, entity: str) -> None:
-    result = _run("add", "decision", title, "-r", "Reason", "-e", entity)
+def _add_rule(statement: str, scope: str) -> None:
+    result = _run("add", statement, "--why", "Reason", "-e", scope)
     assert result.exit_code == 0, _text(result)
 
 
-def test_init_creates_graph_and_agents_at_cwd(
+def _store(directory: Path) -> RuleStore:
+    return RuleStore(directory / ".mementic" / "rules", directory / ".mementic" / "archive")
+
+
+def test_init_creates_rules_and_agents_at_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _init(tmp_path, monkeypatch)
 
-    assert (tmp_path / ".mementic" / "graph.db").exists()
+    assert (tmp_path / ".mementic" / "rules").is_dir()
     assert (tmp_path / "AGENTS.md").exists()
     status_output = _text(_run("status"))
-    assert ".mementic/graph.db" in status_output
+    assert ".mementic/rules" in status_output
     assert tmp_path.as_posix() not in status_output
 
 
-def test_query_from_subdirectory_fails_without_creating_graph(
+def test_query_from_subdirectory_fails_without_creating_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _init(tmp_path, monkeypatch)
@@ -74,11 +78,11 @@ def test_query_from_subdirectory_fails_without_creating_graph(
     result = _run("query", "stats")
 
     assert result.exit_code == 1
-    assert "no mementic graph" in _text(result).lower()
+    assert "no mementic rules store" in _text(result).lower()
     assert not (child / ".mementic").exists()
 
 
-def test_add_from_subdirectory_fails_without_creating_graph(
+def test_add_from_subdirectory_fails_without_creating_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _init(tmp_path, monkeypatch)
@@ -86,14 +90,14 @@ def test_add_from_subdirectory_fails_without_creating_graph(
     child.mkdir()
     monkeypatch.chdir(child)
 
-    result = _run("add", "decision", "Use JWT", "-r", "Tokens")
+    result = _run("add", "Use JWT", "--why", "Tokens")
 
     assert result.exit_code == 1
-    assert "no mementic graph" in _text(result).lower()
+    assert "no mementic rules store" in _text(result).lower()
     assert not (child / ".mementic").exists()
 
 
-def test_status_from_subdirectory_reports_no_graph_without_creating(
+def test_status_from_subdirectory_reports_not_initialized_without_creating(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _init(tmp_path, monkeypatch)
@@ -103,12 +107,12 @@ def test_status_from_subdirectory_reports_no_graph_without_creating(
 
     result = _run("status")
 
-    assert result.exit_code == 0
+    assert result.exit_code == 1
     assert "not initialized" in _text(result).lower()
     assert not (child / ".mementic").exists()
 
 
-def test_init_in_subdirectory_creates_graph_there(
+def test_init_in_subdirectory_creates_rules_dir_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _init(tmp_path, monkeypatch)
@@ -119,8 +123,8 @@ def test_init_in_subdirectory_creates_graph_there(
     result = _run("init")
 
     assert result.exit_code == 0, _text(result)
-    assert (child / ".mementic" / "graph.db").exists()
-    assert (tmp_path / ".mementic" / "graph.db").exists()
+    assert (child / ".mementic" / "rules").is_dir()
+    assert (tmp_path / ".mementic" / "rules").is_dir()
 
 
 def test_add_canonicalizes_absolute_path_under_cwd(
@@ -131,16 +135,12 @@ def test_add_canonicalizes_absolute_path_under_cwd(
     target.parent.mkdir()
     target.write_text("x = 1", encoding="utf-8")
 
-    result = _run("add", "decision", "Use JWT", "-r", "Tokens", "-e", str(target))
+    result = _run("add", "Use JWT", "--why", "Tokens", "-e", str(target))
 
     assert result.exit_code == 0, _text(result)
-    store = MementicStore(db_path=tmp_path / ".mementic" / "graph.db")
-    try:
-        decision = store.get_decision("use-jwt")
-    finally:
-        store.close()
-    assert decision is not None
-    assert decision.paths == ["src/auth.py"]
+    rule = _store(tmp_path).get_rule("use-jwt")
+    assert rule is not None
+    assert rule.scope == ["src/auth.py"]
 
 
 def test_query_file_strips_symbol_and_line_suffixes(
@@ -150,15 +150,15 @@ def test_query_file_strips_symbol_and_line_suffixes(
     target = tmp_path / "src" / "auth.py"
     target.parent.mkdir()
     target.write_text("x = 1", encoding="utf-8")
-    assert _run("add", "decision", "Use JWT", "-r", "Tokens", "-e", "src/auth.py").exit_code == 0
+    assert _run("add", "Use JWT", "--why", "Tokens", "-e", "src/auth.py").exit_code == 0
 
     for query in ("src/auth.py:handler", "src/auth.py:42", "src/auth.py:42:7"):
         result = _run("query", "file", query, "-c")
         assert result.exit_code == 0, _text(result)
         out = _strip_ansi(result.stdout)
-        assert "[mementic: 0 constraints, 1 decisions | src/auth.py]" in out
-        assert "## Evolution of src/auth.py" in out
-        assert "(#use-jwt)" in out
+        assert "[mementic: 1 rules | src/auth.py]" in out
+        assert "## Rules for src/auth.py" in out
+        assert "#use-jwt" in out
 
 
 def test_query_file_prefix_matches_cwd_relative_paths(
@@ -168,30 +168,19 @@ def test_query_file_prefix_matches_cwd_relative_paths(
     target = tmp_path / "repo-a" / "src" / "auth.py"
     target.parent.mkdir(parents=True)
     target.write_text("x = 1", encoding="utf-8")
-    assert (
-        _run(
-            "add",
-            "decision",
-            "Repo A Auth",
-            "-r",
-            "Tokens",
-            "-e",
-            "repo-a/src/auth.py",
-        ).exit_code
-        == 0
-    )
+    _add_rule("Repo A Auth", "repo-a/src/auth.py")
 
     exact = _run("query", "file", "repo-a/src", "-c")
     prefixed = _run("query", "file", "repo-a/src", "--prefix", "-c")
 
     assert exact.exit_code == 0, _text(exact)
     exact_out = _strip_ansi(exact.stdout)
-    assert "[mementic: 0 constraints, 0 decisions | repo-a/src]" in exact_out
-    assert "(#repo-a-auth)" not in exact_out
+    assert "[mementic: 0 rules | repo-a/src]" in exact_out
+    assert "#repo-a-auth" not in exact_out
     assert prefixed.exit_code == 0, _text(prefixed)
     prefixed_out = _strip_ansi(prefixed.stdout)
-    assert "[mementic: 0 constraints, 1 decisions | repo-a/src]" in prefixed_out
-    assert "(#repo-a-auth)" in prefixed_out
+    assert "[mementic: 1 rules | repo-a/src]" in prefixed_out
+    assert "#repo-a-auth" in prefixed_out
 
 
 def test_query_file_prefix_with_trailing_separator_stays_within_directory(
@@ -202,22 +191,22 @@ def test_query_file_prefix_with_trailing_separator_stays_within_directory(
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("x = 1", encoding="utf-8")
-    _add_decision("Repo A Auth", "repo-a/src/auth.py")
-    _add_decision("Repo A Legacy", "repo-a/src-legacy/x.py")
+    _add_rule("Repo A Auth", "repo-a/src/auth.py")
+    _add_rule("Repo A Legacy", "repo-a/src-legacy/x.py")
 
     directory = _run("query", "file", "repo-a/src/", "--prefix", "-c")
     bare = _run("query", "file", "repo-a/src", "--prefix", "-c")
 
     assert directory.exit_code == 0, _text(directory)
     dir_out = _strip_ansi(directory.stdout)
-    assert "[mementic: 0 constraints, 1 decisions | repo-a/src/]" in dir_out
-    assert "(#repo-a-auth)" in dir_out
-    assert "(#repo-a-legacy)" not in dir_out
+    assert "[mementic: 1 rules | repo-a/src/]" in dir_out
+    assert "#repo-a-auth" in dir_out
+    assert "#repo-a-legacy" not in dir_out
     assert bare.exit_code == 0, _text(bare)
     bare_out = _strip_ansi(bare.stdout)
-    assert "[mementic: 0 constraints, 2 decisions | repo-a/src]" in bare_out
-    assert "(#repo-a-auth)" in bare_out
-    assert "(#repo-a-legacy)" in bare_out
+    assert "[mementic: 2 rules | repo-a/src]" in bare_out
+    assert "#repo-a-auth" in bare_out
+    assert "#repo-a-legacy" in bare_out
 
 
 @pytest.mark.parametrize(
@@ -231,15 +220,15 @@ def test_query_file_prefix_keeps_symbol_and_line_suffixes(
     target = tmp_path / "repo-a" / "src" / "auth.py"
     target.parent.mkdir(parents=True)
     target.write_text("x = 1", encoding="utf-8")
-    _add_decision("Repo A Auth", "repo-a/src/auth.py")
+    _add_rule("Repo A Auth", "repo-a/src/auth.py")
 
     result = _run("query", "file", query, "--prefix", "-c")
 
     assert result.exit_code == 0, _text(result)
     out = _strip_ansi(result.stdout)
-    assert "[mementic: 0 constraints, 1 decisions | repo-a/src/auth.py]" in out
-    assert "## Evolution of repo-a/src/auth.py" in out
-    assert "(#repo-a-auth)" in out
+    assert "[mementic: 1 rules | repo-a/src/auth.py]" in out
+    assert "## Rules for repo-a/src/auth.py" in out
+    assert "#repo-a-auth" in out
 
 
 def _begin_repo(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -247,23 +236,11 @@ def _begin_repo(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _init(directory, monkeypatch)
 
 
-def _decision_ids(directory: Path) -> list[str]:
-    store = MementicStore(db_path=directory / ".mementic" / "graph.db")
-    try:
-        return [decision.id for decision in store.get_all_decisions()]
-    finally:
-        store.close()
+def _rule_ids(directory: Path) -> list[str]:
+    return [rule.id for rule in _store(directory).list_rules(archived=False)]
 
 
-def _constraint_ids(directory: Path) -> list[str]:
-    store = MementicStore(db_path=directory / ".mementic" / "graph.db")
-    try:
-        return [constraint.id for constraint in store.get_all_constraints()]
-    finally:
-        store.close()
-
-
-def test_query_file_refuses_sibling_graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_query_file_refuses_sibling_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo_a = tmp_path / "repo-a"
     repo_b = tmp_path / "repo-b"
     _begin_repo(repo_a, monkeypatch)
@@ -290,7 +267,7 @@ def test_query_files_refuses_foreign_path_before_store_opens(
     calls: list[None] = []
     original_resolve_store = context.resolve_store
 
-    def tracking_resolve_store(paths: ProjectPaths | None = None) -> MementicStore:
+    def tracking_resolve_store(paths: ProjectPaths | None = None) -> RuleStore:
         calls.append(None)
         return original_resolve_store(paths)
 
@@ -305,43 +282,39 @@ def test_query_files_refuses_foreign_path_before_store_opens(
     assert calls == []
 
 
-def test_add_decision_refuses_sibling_graph(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_add_refuses_sibling_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo_a = tmp_path / "repo-a"
     repo_b = tmp_path / "repo-b"
     _begin_repo(repo_a, monkeypatch)
     _begin_repo(repo_b, monkeypatch)
     monkeypatch.chdir(repo_a)
 
-    result = _run("add", "decision", "Use X", "-r", "Reason", "-e", "../repo-b/x.py")
+    result = _run("add", "Use X", "--why", "Reason", "-e", "../repo-b/x.py")
 
     assert result.exit_code == 1
     stderr = _strip_ansi(result.stderr)
     assert "Error: ../repo-b/x.py belongs to the graph at ../repo-b." in stderr
     assert "Run: cd ../repo-b; mementic query file x.py" in stderr
-    assert _decision_ids(repo_a) == []
-    assert _decision_ids(repo_b) == []
+    assert _rule_ids(repo_a) == []
+    assert _rule_ids(repo_b) == []
 
 
-def test_add_constraint_refuses_sibling_graph(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_reject_refuses_sibling_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo_a = tmp_path / "repo-a"
     repo_b = tmp_path / "repo-b"
     _begin_repo(repo_a, monkeypatch)
     _begin_repo(repo_b, monkeypatch)
     monkeypatch.chdir(repo_a)
 
-    result = _run("add", "constraint", "Keep X stable", "-e", "../repo-b/x.py")
+    result = _run("reject", "Avoid X", "--why", "Reason", "-e", "../repo-b/x.py")
 
     assert result.exit_code == 1
     assert "belongs to the graph at ../repo-b." in _text(result)
-    assert _constraint_ids(repo_a) == []
-    assert _constraint_ids(repo_b) == []
+    assert _rule_ids(repo_a) == []
+    assert _rule_ids(repo_b) == []
 
 
-def test_add_with_mixed_entities_writes_nothing(
+def test_add_with_mixed_scopes_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo_a = tmp_path / "repo-a"
@@ -355,9 +328,8 @@ def test_add_with_mixed_entities_writes_nothing(
 
     result = _run(
         "add",
-        "decision",
-        "Mixed Entities",
-        "-r",
+        "Mixed Scopes",
+        "--why",
         "Reason",
         "-e",
         "src/auth.py",
@@ -367,29 +339,23 @@ def test_add_with_mixed_entities_writes_nothing(
 
     assert result.exit_code == 1
     assert "belongs to the graph at ../repo-b." in _text(result)
-    assert _decision_ids(repo_a) == []
-    assert _decision_ids(repo_b) == []
+    assert _rule_ids(repo_a) == []
+    assert _rule_ids(repo_b) == []
 
 
-def test_add_stores_url_entity_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A URL entity keeps its exact form because the URL return precedes the guard."""
+def test_add_stores_url_scope_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A URL scope keeps its exact form because the URL return precedes the guard."""
     repo_a = tmp_path / "repo-a"
     _begin_repo(repo_a, monkeypatch)
     monkeypatch.chdir(repo_a)
 
-    result = _run(
-        "add", "decision", "Url Entity", "-r", "Reason", "-e", "https://example.com/x.py?q=1"
-    )
+    result = _run("add", "Url Scope", "--why", "Reason", "-e", "https://example.com/x.py?q=1")
 
     assert result.exit_code == 0, _text(result)
-    assert _decision_ids(repo_a) == ["url-entity"]
-    store = MementicStore(db_path=repo_a / ".mementic" / "graph.db")
-    try:
-        decision = store.get_decision("url-entity")
-    finally:
-        store.close()
-    assert decision is not None
-    assert decision.paths == ["https://example.com/x.py?q=1"]
+    assert _rule_ids(repo_a) == ["url-scope"]
+    rule = _store(repo_a).get_rule("url-scope")
+    assert rule is not None
+    assert rule.scope == ["https://example.com/x.py?q=1"]
 
 
 def test_query_file_prefix_refuses_foreign_directory(
@@ -410,12 +376,7 @@ def test_query_file_prefix_refuses_foreign_directory(
 def test_query_file_prefix_with_trailing_separator_refuses_foreign_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A refused directory prefix is reported without its trailing separator.
-
-    The refusal is raised inside canonicalization, before ``query file``
-    restores a trailing separator for prefix matching, so normalization wins
-    and the message names the bare directory.
-    """
+    """A refused directory prefix is reported without its trailing separator."""
     workspace = tmp_path / "workspace"
     repo_a = workspace / "repo-a"
     _begin_repo(workspace, monkeypatch)
@@ -445,8 +406,8 @@ def test_query_file_allows_unowned_outside_path(
 
     assert result.exit_code == 0, _text(result)
     out = _strip_ansi(result.stdout)
-    assert f"[mementic: 0 constraints, 0 decisions | {outside.as_posix()}]" in out
-    assert f"## Evolution of {outside.as_posix()}" in out
+    assert f"[mementic: 0 rules | {outside.as_posix()}]" in out
+    assert f"## Rules for {outside.as_posix()}" in out
 
 
 def test_stored_outside_path_round_trips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -456,44 +417,24 @@ def test_stored_outside_path_round_trips(tmp_path: Path, monkeypatch: pytest.Mon
     outside.parent.mkdir(parents=True)
     outside.write_text("x = 1", encoding="utf-8")
     monkeypatch.chdir(repo_a)
-    assert (
-        _run(
-            "add",
-            "decision",
-            "Outside Path",
-            "-r",
-            "Reason",
-            "-e",
-            "../unowned/x.py",
-        ).exit_code
-        == 0
-    )
+    assert _run("add", "Outside Path", "--why", "Reason", "-e", "../unowned/x.py").exit_code == 0
 
-    store = MementicStore(db_path=repo_a / ".mementic" / "graph.db")
-    try:
-        decision = store.get_decision("outside-path")
-    finally:
-        store.close()
+    rule = _store(repo_a).get_rule("outside-path")
     result = _run("query", "file", "../unowned/x.py", "-c")
 
-    assert decision is not None
-    assert decision.paths == [outside.as_posix()]
+    assert rule is not None
+    assert rule.scope == [outside.as_posix()]
     assert result.exit_code == 0, _text(result)
     out = _strip_ansi(result.stdout)
-    assert f"[mementic: 0 constraints, 1 decisions | {outside.as_posix()}]" in out
-    assert f"## Evolution of {outside.as_posix()}" in out
-    assert "(#outside-path)" in out
+    assert f"[mementic: 1 rules | {outside.as_posix()}]" in out
+    assert f"## Rules for {outside.as_posix()}" in out
+    assert "#outside-path" in out
 
 
-def test_stored_outside_path_survives_its_directory_gaining_a_graph(
+def test_stored_outside_path_survives_its_directory_gaining_a_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Stored entity paths are never re-checked or rewritten by the guard.
-
-    Only new path inputs go through the ownership walk. Initializing a graph in
-    a directory that already owns stored paths leaves those keys byte for byte
-    unchanged, and later reads still resolve them.
-    """
+    """Stored scope paths are never re-checked or rewritten by the guard."""
     repo_a = tmp_path / "repo-a"
     outside = tmp_path / "outside"
     target = outside / "x.py"
@@ -502,45 +443,37 @@ def test_stored_outside_path_survives_its_directory_gaining_a_graph(
     _begin_repo(repo_a, monkeypatch)
     monkeypatch.chdir(repo_a)
 
-    result = _run("add", "decision", "Outside Path", "-r", "Reason", "-e", "../outside/x.py")
+    result = _run("add", "Outside Path", "--why", "Reason", "-e", "../outside/x.py")
 
     assert result.exit_code == 0, _text(result)
-    store = MementicStore(db_path=repo_a / ".mementic" / "graph.db")
-    try:
-        decision = store.get_decision("outside-path")
-    finally:
-        store.close()
-    assert decision is not None
-    assert decision.paths == [target.as_posix()]
+    rule = _store(repo_a).get_rule("outside-path")
+    assert rule is not None
+    assert rule.scope == [target.as_posix()]
 
     _begin_repo(outside, monkeypatch)
     monkeypatch.chdir(repo_a)
-    query = _run("query", "keywords", "Outside", "-c")
+    query = _run("query", "-c", "Outside")
 
     assert query.exit_code == 0, _text(query)
     assert "(#outside-path" in _strip_ansi(query.stdout)
-    store = MementicStore(db_path=repo_a / ".mementic" / "graph.db")
-    try:
-        stored = store.get_decision("outside-path")
-    finally:
-        store.close()
+    stored = _store(repo_a).get_rule("outside-path")
     assert stored is not None
-    assert stored.paths == decision.paths
+    assert stored.scope == rule.scope
 
 
-def test_init_graph_only_creates_graph_without_agents_md(
+def test_init_rules_only_creates_rules_dir_without_agents_md(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    result = _run("init", "--graph-only")
+    result = _run("init", "--rules-only")
 
     assert result.exit_code == 0, _text(result)
-    assert (tmp_path / ".mementic" / "graph.db").exists()
+    assert (tmp_path / ".mementic" / "rules").is_dir()
     assert not (tmp_path / "AGENTS.md").exists()
 
 
-def test_init_graph_only_leaves_existing_agents_md_byte_identical(
+def test_init_rules_only_leaves_existing_agents_md_byte_identical(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     agents_md = tmp_path / "AGENTS.md"
@@ -548,13 +481,13 @@ def test_init_graph_only_leaves_existing_agents_md_byte_identical(
     before = agents_md.read_bytes()
     monkeypatch.chdir(tmp_path)
 
-    result = _run("init", "--graph-only")
+    result = _run("init", "--rules-only")
 
     assert result.exit_code == 0, _text(result)
     assert agents_md.read_bytes() == before
 
 
-def test_init_graph_only_keeps_block_from_plain_init(
+def test_init_rules_only_keeps_block_from_plain_init(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -570,18 +503,18 @@ def test_init_graph_only_keeps_block_from_plain_init(
     )
     before = agents_md.read_bytes()
 
-    result = _run("init", "--graph-only")
+    result = _run("init", "--rules-only")
 
     assert result.exit_code == 0, _text(result)
     assert agents_md.read_bytes() == before
     assert "<!-- mementic:start -->" in before.decode("utf-8")
 
 
-def test_init_after_graph_only_adds_enforcement_block(
+def test_init_after_rules_only_adds_enforcement_block(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    assert _run("init", "--graph-only").exit_code == 0
+    assert _run("init", "--rules-only").exit_code == 0
 
     result = _run("init")
 
@@ -591,11 +524,11 @@ def test_init_after_graph_only_adds_enforcement_block(
     assert "<!-- mementic:end -->" in content
 
 
-def test_init_graph_only_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_init_rules_only_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
-    first = _run("init", "--graph-only")
-    second = _run("init", "--graph-only")
+    first = _run("init", "--rules-only")
+    second = _run("init", "--rules-only")
 
     assert first.exit_code == 0, _text(first)
     assert second.exit_code == 0, _text(second)
@@ -604,16 +537,87 @@ def test_init_graph_only_is_idempotent(tmp_path: Path, monkeypatch: pytest.Monke
     assert not (tmp_path / "AGENTS.md").exists()
 
 
-def test_init_graph_only_reports_skipped_enforcement(
+def test_init_rules_only_does_not_create_gitignore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
     monkeypatch.chdir(tmp_path)
 
-    result = _run("init", "--graph-only")
+    result = _run("init", "--rules-only")
 
     output = _text(result)
     assert result.exit_code == 0, output
-    assert "Skipped AGENTS.md enforcement block (--graph-only)." in output
-    assert ".mementic/graph.db" in output
-    assert ".mementic/" in (tmp_path / ".gitignore").read_text(encoding="utf-8")
+    assert "Skipped AGENTS.md enforcement block (--rules-only)." in output
+    assert ".mementic/rules" in output
+    assert not (tmp_path / ".gitignore").exists()
+
+
+def test_linked_worktree_reads_tracked_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linked Git worktrees natively support query, check, list, history, and status."""
+    main_repo = tmp_path / "main-repo"
+    main_repo.mkdir()
+    subprocess.run(["git", "init"], cwd=main_repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+
+    monkeypatch.chdir(main_repo)
+    assert _run("init").exit_code == 0
+    src_file = main_repo / "src" / "app.py"
+    src_file.parent.mkdir()
+    src_file.write_text("x = 1\n", encoding="utf-8")
+    assert (
+        _run(
+            "add", "Keep API responses stateless", "--why", "Horizontal scale", "-e", "src/app.py"
+        ).exit_code
+        == 0
+    )
+    assert _run("add", "Old cache rule", "--why", "Replaced").exit_code == 0
+    assert _run("deprecate", "old-cache-rule", "-r", "obsolete").exit_code == 0
+
+    subprocess.run(["git", "add", "."], cwd=main_repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "track rules"], cwd=main_repo, check=True, capture_output=True
+    )
+
+    worktree = tmp_path / "linked-wt"
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "feature/wt", str(worktree)],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+
+    monkeypatch.chdir(worktree)
+    (worktree / "src" / "app.py").write_text("x = 2\n", encoding="utf-8")
+
+    query_res = _run("query", "-c", "stateless")
+    assert query_res.exit_code == 0, _text(query_res)
+    assert "Keep API responses stateless" in _text(query_res)
+
+    check_res = _run("check")
+    assert check_res.exit_code == 0, _text(check_res)
+    assert "Keep API responses stateless" in _text(check_res)
+
+    list_res = _run("list", "-c")
+    assert list_res.exit_code == 0, _text(list_res)
+    assert "keep-api-responses-stateless" in _text(list_res)
+
+    hist_res = _run("history", "-c")
+    assert hist_res.exit_code == 0, _text(hist_res)
+    assert "old-cache-rule" in _text(hist_res)
+
+    status_res = _run("status")
+    assert status_res.exit_code == 0, _text(status_res)
+    assert "1 rules, 0 rejected, 1 archived" in _text(status_res)

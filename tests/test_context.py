@@ -2946,3 +2946,130 @@ def test_rule_context_pack_ranking_and_budget() -> None:
     )
     assert "### Rules" not in empty_merged
     assert "### Unmatched paths" in empty_merged
+
+
+def test_query_and_check_surface_rejected_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Query, query file/files, check, and stats surface rules and rejected entries."""
+    import subprocess
+
+    from typer.testing import CliRunner
+
+    from mementic.cli import app
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("mementic.console.console._width", 160)
+    runner = CliRunner()
+
+    def _invoke(*args: str):
+        return runner.invoke(app, list(args), env={"COLUMNS": "160"})
+
+    # Initialize git repo so mementic check can inspect diffs.
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    auth_file = src_dir / "auth.py"
+    auth_file.write_text("TOKEN = 'v1'\n", encoding="utf-8")
+    subprocess.run(["git", "add", "src/auth.py"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+
+    assert _invoke("init", "--rules-only").exit_code == 0
+    assert (
+        _invoke(
+            "add",
+            "Use stateless JWT tokens for API auth",
+            "--why",
+            "Avoids shared session storage",
+            "--scope",
+            "src/auth.py",
+        ).exit_code
+        == 0
+    )
+    assert (
+        _invoke(
+            "reject",
+            "Store auth tokens in localStorage",
+            "--why",
+            "Vulnerable to XSS exfiltration",
+            "--instead",
+            "Use HttpOnly SameSite cookies",
+            "-e",
+            "src/auth.py",
+        ).exit_code
+        == 0
+    )
+    assert (
+        _invoke(
+            "add",
+            "Legacy cookie rule",
+            "--why",
+            "Old approach",
+            "--id",
+            "legacy-cookie",
+        ).exit_code
+        == 0
+    )
+    assert _invoke("deprecate", "legacy-cookie", "-r", "retired").exit_code == 0
+
+    # 1. mementic query (both default and -c) surfaces both rule and rejected entries.
+    for extra in ([], ["-c"]):
+        res = _invoke("query", *extra, "auth tokens")
+        assert res.exit_code == 0, res.output
+        assert "Use stateless JWT tokens for API auth" in res.output
+        assert "REJECTED: Store auth tokens in localStorage" in res.output
+        assert "Vulnerable to XSS exfiltration" in res.output
+        assert "Use HttpOnly SameSite cookies" in res.output
+
+    # 2. mementic query file & query files surface rejected entries with Why/Instead.
+    file_res = _invoke("query", "file", "src/auth.py", "-c")
+    assert file_res.exit_code == 0, file_res.output
+    assert "REJECTED: Store auth tokens in localStorage" in file_res.output
+    assert "Why: Vulnerable to XSS exfiltration" in file_res.output
+    assert "Instead: Use HttpOnly SameSite cookies" in file_res.output
+
+    files_res = _invoke("query", "files", "src/auth.py", "-c")
+    assert files_res.exit_code == 0, files_res.output
+    assert "REJECTED: Store auth tokens in localStorage" in files_res.output
+    assert "Instead: Use HttpOnly SameSite cookies" in files_res.output
+
+    # 3. mementic check surfaces both active rules and rejected entries, and retires --decisions.
+    auth_file.write_text("TOKEN = 'v2'\n", encoding="utf-8")
+    check_res = _invoke("check")
+    assert check_res.exit_code == 0, check_res.output
+    assert "Use stateless JWT tokens for API auth" in check_res.output
+    assert "REJECTED:" in check_res.output
+    assert "Store auth tokens in localStorage" in check_res.output
+    assert "Vulnerable to XSS exfiltration" in check_res.output
+    assert "Use HttpOnly SameSite cookies" in check_res.output
+
+    retired_decisions = _invoke("check", "--decisions")
+    assert retired_decisions.exit_code != 0
+
+    # 4. mementic query retires hidden aliases keywords and search (routes as free-text query).
+    from mementic.cli.query import query_app
+    import typer.main
+
+    query_group = typer.main.get_group(query_app)
+    assert "keywords" not in query_group.commands
+    assert "search" not in query_group.commands
+
+    # 5. mementic query stats reports rules, rejected, scoped_paths, and archived counts.
+    stats_res = _invoke("query", "stats")
+    assert stats_res.exit_code == 0, stats_res.output
+    assert re.search(r"Rules\s+1\b", stats_res.output)
+    assert re.search(r"Rejected\s+1\b", stats_res.output)
+    assert re.search(r"Scoped paths\s+1\b", stats_res.output)
+    assert re.search(r"Archived\s+1\b", stats_res.output)

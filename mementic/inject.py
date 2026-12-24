@@ -26,6 +26,10 @@ from mementic.paths import MEMORY_DIR_NAME
 START_MARKER = "<!-- mementic:start -->"
 END_MARKER = "<!-- mementic:end -->"
 SKILL_FILENAME: str = "SKILL.md"
+GITIGNORE_MEMORY_DIR_HINT: str = (
+    ".gitignore ignores .mementic/; remove '.mementic/' from .gitignore "
+    "so rules are tracked in Git."
+)
 
 
 def load_template() -> str:

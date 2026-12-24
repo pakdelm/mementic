@@ -18,6 +18,7 @@ from mementic.paths import (
     graph_db_path,
     memory_dir,
     resolve_base_dir,
+    rules_dir,
 )
 
 
@@ -248,9 +249,8 @@ def test_project_paths_canonical_entity_path_method(tmp_path: Path) -> None:
 
 
 def _write_graph(directory: Path) -> None:
-    """Create a minimal ``.mementic/graph.db`` marker under ``directory``."""
-    graph_db_path(directory).parent.mkdir(parents=True, exist_ok=True)
-    graph_db_path(directory).write_text("", encoding="utf-8")
+    """Create a minimal ``.mementic/rules/`` marker under ``directory``."""
+    rules_dir(directory).mkdir(parents=True, exist_ok=True)
 
 
 def test_foreign_graph_path_error_is_value_error(tmp_path: Path) -> None:
@@ -441,3 +441,28 @@ def test_canonical_entity_path_refuses_directory_target(tmp_path: Path) -> None:
 
     assert excinfo.value.owning_dir == repo_b
     assert excinfo.value.relative_path == "src"
+
+
+def test_rules_dir_ownership_and_foreign_path_refusal(tmp_path: Path) -> None:
+    """Ownership checks ``.mementic/rules/`` only (not ``graph.db``) and refuses foreign stores."""
+    repo_a = tmp_path / "repo-a"
+    repo_b = tmp_path / "repo-b"
+    legacy_only = tmp_path / "legacy-only"
+
+    (repo_a / ".mementic" / "rules").mkdir(parents=True)
+    (repo_b / ".mementic" / "rules").mkdir(parents=True)
+    (legacy_only / ".mementic").mkdir(parents=True)
+    (legacy_only / ".mementic" / "graph.db").write_bytes(b"")
+
+    # Local path under repo_a is accepted.
+    assert canonical_entity_path(repo_a, "src/app.py") == "src/app.py"
+
+    # Path owned by sibling repo_b's .mementic/rules/ is refused.
+    with pytest.raises(ForeignGraphPathError) as excinfo:
+        canonical_entity_path(repo_a, "../repo-b/src/auth.py")
+    assert excinfo.value.owning_dir == repo_b
+    assert excinfo.value.relative_path == "src/auth.py"
+
+    # A directory containing only legacy .mementic/graph.db (no rules/) does NOT own paths.
+    canonical = canonical_entity_path(repo_a, "../legacy-only/src/old.py")
+    assert canonical == (legacy_only / "src" / "old.py").as_posix()

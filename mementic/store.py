@@ -1304,11 +1304,16 @@ class RuleFormatError(ValueError):
     """Raised when a Markdown rule file has malformed frontmatter or body."""
 
 
+_URL_SCHEME_RE: re.Pattern[str] = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
 def _normalize_scope_path(raw: str) -> str:
     """Normalize a hand-edited scope path to a relative POSIX form."""
     text = raw.strip().replace("\\", "/")
     if not text:
         return ""
+    if _URL_SCHEME_RE.match(text):
+        return text
     had_trailing_slash = text.endswith("/")
     normalized = posixpath.normpath(text)
     if normalized == ".":
@@ -1323,6 +1328,8 @@ def _rule_binding_candidates(path: str) -> list[str]:
     normalized = _normalize_scope_path(path)
     if not normalized:
         return []
+    if _URL_SCHEME_RE.match(normalized):
+        return [normalized]
     base = normalized.rstrip("/") if normalized != "/" else normalized
     candidates = _binding_candidates(base)
     if _is_relative_path(base):

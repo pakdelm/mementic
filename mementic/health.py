@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from mementic.inject import START_MARKER, is_memory_dir_gitignored
+from mementic.inject import GITIGNORE_MEMORY_DIR_HINT, START_MARKER, is_memory_dir_gitignored
 from mementic.paths import archive_dir as default_archive_dir
 from mementic.paths import rules_dir as default_rules_dir
 from mementic.store import RuleFormatError, RuleStore
@@ -125,10 +125,7 @@ def _gitignore_item(base_dir: Path) -> HealthItem:
         return HealthItem(
             label="Gitignore",
             status="warn",
-            hint=(
-                ".gitignore ignores .mementic/; remove '.mementic/' from .gitignore "
-                "so rules are tracked in Git."
-            ),
+            hint=GITIGNORE_MEMORY_DIR_HINT,
         )
     return HealthItem(
         label="Gitignore",

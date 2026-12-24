@@ -48,6 +48,7 @@ KV_TABLE_KWARGS: dict[str, Any] = {
 }
 
 STATUS_OK: str = "[OK]"
+STATUS_WARN: str = "[WARN]"
 STATUS_FAIL: str = "[FAIL]"
 STATUS_DEPRECATED: str = "[DEPR]"
 

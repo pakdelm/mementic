@@ -309,25 +309,24 @@ def _resolved_for_compare(path: Path) -> Path:
 
 
 def _owning_graph_dir(absolute: Path, base_dir: Path) -> Path | None:
-    """Return the nearest directory around ``absolute`` that owns a store.
+    """Return the nearest directory around ``absolute`` that owns a rules store.
 
     The walk starts at the target itself, so a directory input is checked as a
     directory, and moves to its parents up to the filesystem root. The nearest
-    directory whose ``.mementic/rules/`` directory or ``.mementic/graph.db``
-    file exists owns the path, and it is the current store only when it is
-    ``base_dir`` itself. A path owned by any other store -- a sibling, a nested
-    store, or a store in an ancestor of ``base_dir`` -- is foreign. A path that
-    no directory owns is left alone. An empty ``.mementic`` directory without
-    ``rules/`` or ``graph.db`` does not own anything.
+    directory whose ``.mementic/rules/`` directory exists owns the path, and it
+    is the current store only when it is ``base_dir`` itself. A path owned by
+    any other store -- a sibling, a nested store, or a store in an ancestor of
+    ``base_dir`` -- is foreign. A path that no directory owns is left alone. An
+    empty ``.mementic`` directory without ``rules/`` does not own anything.
 
     Args:
         absolute: Normalized absolute target path; the target need not exist.
         base_dir: Directory that owns the current invocation's store.
 
     Returns:
-        The nearest directory whose ``.mementic/rules/`` or
-        ``.mementic/graph.db`` exists and is not ``base_dir``, or ``None``
-        when no other directory on the path owns a store.
+        The nearest directory whose ``.mementic/rules/`` exists and is not
+        ``base_dir``, or ``None`` when no other directory on the path owns a
+        store.
     """
     resolved_base = _resolved_for_compare(base_dir)
     candidate = absolute
@@ -335,7 +334,7 @@ def _owning_graph_dir(absolute: Path, base_dir: Path) -> Path | None:
         resolved_candidate = _resolved_for_compare(candidate)
         if resolved_candidate == resolved_base:
             return None
-        if rules_dir(candidate).is_dir() or graph_db_path(candidate).exists():
+        if rules_dir(candidate).is_dir():
             return candidate
         parent = candidate.parent
         if parent == candidate:

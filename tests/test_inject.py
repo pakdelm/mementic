@@ -63,22 +63,22 @@ def test_load_template_contains_cli_commands() -> None:
     for command in (
         "mementic query -c",
         "mementic check --base",
-        "add decision",
-        "add constraint",
-        "deprecate",
-        "history",
+        "mementic add",
+        "mementic reject",
+        "mementic deprecate",
+        "mementic history",
     ):
         assert command in template, f"Template missing reference to {command}"
 
 
 def test_load_template_omits_mandatory_file_gate_and_notes_optional_entity() -> None:
-    """The mandatory file gate is removed and --entity/-e is documented as optional."""
+    """The mandatory file gate is removed and --scope/-e is documented as optional."""
     template = load_template()
     assert "File gate" not in template
     assert "query file" not in template
     assert "query files" not in template
-    assert "pass optional" in template
-    assert "`--entity` / `-e PATH`" in template
+    assert "pass\n   optional" in template or "pass optional" in template
+    assert "`--scope` / `-e PATH`" in template
 
 
 def test_load_template_uses_unified_query_command() -> None:
@@ -97,7 +97,7 @@ def test_load_template_keeps_three_steps_within_line_budget() -> None:
 
 
 def test_load_template_enforces_quiet_human_gated_contract() -> None:
-    """The template omits noisy echoes/inline writes and gates graph mutations."""
+    """The template omits noisy echoes/inline writes and gates rule mutations."""
     template = load_template()
 
     for forbidden in (
@@ -112,7 +112,7 @@ def test_load_template_enforces_quiet_human_gated_contract() -> None:
     ):
         assert forbidden not in template, f"Unexpected stale wording: {forbidden}"
 
-    assert "Never write to the graph inline" in template
+    assert "Never write rules inline" in template
     assert "text, why," in template
     assert "optional scope" in template
     assert "Approve/Skip" in template
@@ -124,7 +124,7 @@ def test_enforcement_commands_resolve_in_lazy_commands() -> None:
     """Every mementic subcommand named in enforcement.md resolves in _LAZY_COMMANDS."""
     template = load_template()
     commands = set(re.findall(r"`mementic ([a-z][a-z0-9-]*)", template))
-    assert commands >= {"query", "check", "add", "deprecate", "history"}
+    assert commands >= {"query", "check", "add", "reject", "deprecate", "history"}
     assert commands <= set(_LAZY_COMMANDS)
 
 

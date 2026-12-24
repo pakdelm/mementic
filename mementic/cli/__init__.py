@@ -16,17 +16,17 @@ configure_utf8_streams()
 _LAZY_COMMANDS: dict[str, tuple[str, str]] = {
     "init": ("mementic.cli.init", "init"),
     "query": ("mementic.cli.query", "query_app"),
-    "add": ("mementic.cli.add", "add_app"),
+    "add": ("mementic.cli.add", "add"),
+    "reject": ("mementic.cli.add", "reject"),
     "deprecate": ("mementic.cli.deprecate", "deprecate"),
-    "list": ("mementic.cli.browse", "list_app"),
+    "list": ("mementic.cli.browse", "list_rules"),
     "history": ("mementic.cli.browse", "history"),
-    "log": ("mementic.cli.log", "log"),
     "skill": ("mementic.cli.skill", "skill_app"),
     "status": ("mementic.cli.status", "status"),
     "check": ("mementic.cli.check", "check"),
 }
 
-_GROUP_ATTRS: frozenset[str] = frozenset({"query_app", "add_app", "list_app", "skill_app"})
+_GROUP_ATTRS: frozenset[str] = frozenset({"query_app", "skill_app"})
 
 
 class LazyTyperGroup(TyperGroup):

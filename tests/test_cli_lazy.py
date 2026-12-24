@@ -37,3 +37,43 @@ def test_sanitize_is_available_without_rich_console() -> None:
     from mementic.text import sanitize
 
     assert sanitize("a \u2014 b") == "a -- b"
+
+
+def test_retired_log_command_removed() -> None:
+    """The legacy ``mementic log`` command and module are retired cleanly."""
+    from pathlib import Path
+
+    from typer.testing import CliRunner
+
+    from mementic.cli import _LAZY_COMMANDS, app
+
+    assert "log" not in _LAZY_COMMANDS
+    assert not (Path(__file__).resolve().parents[1] / "mementic" / "cli" / "log.py").exists()
+
+    runner = CliRunner()
+    help_result = runner.invoke(app, ["--help"])
+    assert help_result.exit_code == 0
+    assert "\n  log " not in help_result.output
+
+    log_result = runner.invoke(app, ["log"])
+    assert log_result.exit_code != 0
+
+
+def test_pyyaml_not_imported_at_cli_root() -> None:
+    """``mementic --version`` and ``mementic --help`` must not import PyYAML."""
+    for argv in (["--version"], ["--help"]):
+        code = (
+            "import sys\n"
+            "from typer.testing import CliRunner\n"
+            "from mementic.cli import app\n"
+            f"result = CliRunner().invoke(app, {argv!r})\n"
+            "assert result.exit_code == 0, result.output\n"
+            "assert 'yaml' not in sys.modules, 'yaml was imported eagerly'\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, f"{argv}: {result.stderr}"

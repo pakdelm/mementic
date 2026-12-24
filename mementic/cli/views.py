@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
-from mementic.console import COLOR_ID, COLOR_SUCCESS, COLOR_WARN
-from mementic.entries import AddOutcome, EntryKind
+from typing import TYPE_CHECKING
 
-SUPERSEDED_HEADER: str = "Superseded By"
+from mementic.console import (
+    COLOR_DIM,
+    COLOR_ID,
+    COLOR_SUCCESS,
+    COLOR_WARN,
+    escape,
+)
+
+if TYPE_CHECKING:
+    from mementic.models import Rule
 
 
 def ellipsize(value: str, limit: int) -> str:
@@ -25,56 +33,47 @@ def ellipsize(value: str, limit: int) -> str:
     return value[: limit - 3] + "..."
 
 
-def add_outcome_label(outcome: AddOutcome) -> str:
-    """Return the parenthetical suffix for an add outcome.
+def rule_add_summary(rule: Rule, display_file: str) -> str:
+    """Render one confirmation line after writing a rule or rejected alternative.
 
     Args:
-        outcome: Writer outcome.
-
-    Returns:
-        A label for outcomes worth calling out, or an empty string for a
-        plain created entry.
-    """
-    if outcome is AddOutcome.DUPLICATE:
-        return "duplicate"
-    if outcome is AddOutcome.REPLACED:
-        return "previous entry deprecated"
-    if outcome is AddOutcome.REVIVED:
-        return "replaced deprecated entry"
-    return ""
-
-
-def add_summary(kind: EntryKind, entry_id: str, outcome: AddOutcome) -> str:
-    """Render one add confirmation line.
-
-    Args:
-        kind: Entry kind.
-        entry_id: Stored slug ID.
-        outcome: Writer outcome.
+        rule: Written :class:`Rule`.
+        display_file: Project-relative path to the written Markdown file.
 
     Returns:
         Rich-markup confirmation line.
     """
-    noun = kind.value
-    label = add_outcome_label(outcome)
-    suffix = f" ({label})" if label else ""
-    if outcome is AddOutcome.DUPLICATE:
-        return f"[{COLOR_WARN}]Skipped {noun}[/] [{COLOR_ID}]{entry_id}[/]{suffix}"
-    return f"[{COLOR_SUCCESS}]Added {noun}[/] [{COLOR_ID}]{entry_id}[/]{suffix}"
+    if rule.kind == "rejected":
+        return (
+            f"[{COLOR_WARN}]Recorded rejected rule[/] [{COLOR_ID}]{escape(rule.id)}[/] "
+            f"[{COLOR_DIM}]({escape(display_file)})[/]"
+        )
+    return (
+        f"[{COLOR_SUCCESS}]Added rule[/] [{COLOR_ID}]{escape(rule.id)}[/] "
+        f"[{COLOR_DIM}]({escape(display_file)})[/]"
+    )
 
 
-def format_successor_cell(successors: list[tuple[str, str]]) -> str:
-    """Render the successors of one deprecated entry in a table cell.
+def format_rule_kind_badge(rule: Rule) -> str:
+    """Return a styled kind badge for table rows."""
+    if rule.kind == "rejected":
+        return f"[{COLOR_WARN}]rejected[/]"
+    return f"[{COLOR_SUCCESS}]rule[/]"
+
+
+def format_rule_detail_cell(rule: Rule) -> str:
+    """Render a rule statement with ``REJECTED:`` label and ``Why``/``Instead`` details.
 
     Args:
-        successors: ``(successor_id, label)`` pairs in tombstone order.
+        rule: Active or archived :class:`Rule`.
 
     Returns:
-        An empty string when there are no successors; otherwise each
-        successor as ``id (label)``, comma-joined. A successor with no
-        label renders as ``id (missing)``.
+        Rich-markup cell text safe for user-supplied strings.
     """
-    cells = []
-    for successor_id, label in successors:
-        cells.append(f"{successor_id} ({label})" if label else f"{successor_id} (missing)")
-    return ", ".join(cells)
+    prefix = f"[bold {COLOR_WARN}]REJECTED:[/] " if rule.kind == "rejected" else ""
+    lines = [f"{prefix}{escape(rule.statement)}"]
+    if rule.why.strip():
+        lines.append(f"[{COLOR_DIM}]Why:[/] {escape(rule.why.strip())}")
+    if rule.instead.strip():
+        lines.append(f"[{COLOR_DIM}]Instead:[/] {escape(rule.instead.strip())}")
+    return "\n".join(lines)
