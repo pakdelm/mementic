@@ -216,3 +216,38 @@ def test_skill_install_help_documents_dir_examples() -> None:
     assert "~/.claude/skills" in output
     assert "~/.agents/skills" in output
     assert "--user" not in output
+
+
+def test_bundled_extract_skill_uses_unified_rule_cli() -> None:
+    """Bundled mementic-extract skill targets .mementic/rules/ and the unified Rule CLI."""
+    skill = load_skill("mementic-extract")
+
+    for expected in (
+        ".mementic/rules/",
+        "mementic list -n 0 -c",
+        "mementic add",
+        "mementic reject",
+        "mementic deprecate",
+        "--scope",
+        "-e",
+        "rejected",
+    ):
+        assert expected in skill, f"missing expected instruction {expected!r} in SKILL.md"
+
+    for legacy in (
+        "graph.db",
+        "Decision",
+        "Constraint",
+        "add decision",
+        "add constraint",
+        "list decisions",
+        "list constraints",
+        "--replaced-by",
+        "--decision-id",
+        "--decisions",
+        "--entity",
+        "`-d`",
+        "-d ",
+        "mementic log",
+    ):
+        assert legacy not in skill, f"legacy term {legacy!r} still present in SKILL.md"

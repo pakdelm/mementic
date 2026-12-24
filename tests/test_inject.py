@@ -475,7 +475,7 @@ def test_bundled_mementic_extract_commands_and_workflow() -> None:
     text = load_skill("mementic-extract")
 
     commands = set(re.findall(r"`mementic ([a-z][a-z0-9-]*)", text))
-    assert commands >= {"status", "init", "list", "query", "add", "deprecate", "check"}
+    assert commands >= {"status", "init", "list", "query", "add", "reject", "deprecate", "check"}
     assert commands <= set(_LAZY_COMMANDS)
 
     assert re.search(r"\bmementic_[a-z_]+\b", text) is None
@@ -485,15 +485,16 @@ def test_bundled_mementic_extract_commands_and_workflow() -> None:
     assert step_numbers == ["1", "2", "3", "4", "5"]
 
     for required_token in (
-        "-n 0 -c",
-        "--rationale",
-        "-d",
+        ".mementic/rules/",
+        "mementic list -n 0 -c",
+        "--why",
+        "--instead",
+        "--scope",
         "-e",
-        "--replaced-by",
+        "--reason",
         "CHECK_GLOBAL_LIMIT",
-        "mementic check --decisions",
-        "mementic list decisions -n 0 -c",
-        "mementic list constraints -n 0 -c",
+        "mementic check",
+        "mementic reject",
     ):
         assert required_token in text, f"SKILL.md missing required guidance token: {required_token}"
 

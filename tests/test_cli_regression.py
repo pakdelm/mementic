@@ -37,6 +37,36 @@ def _text(result: Result) -> str:
 
 
 _CONSOLE_ENV = {"COLUMNS": "160"}
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_DOC_AND_TEMPLATE_PATHS: tuple[str, ...] = (
+    "README.md",
+    "SECURITY.md",
+    "mementic/templates/enforcement.md",
+    "mementic/templates/skills/mementic-extract/SKILL.md",
+    "docker/sbx-mementic/README.md",
+    "scripts/sbx_smoke.py",
+    "tests/test_docker_contract.py",
+    "scripts/demo/terminal.tape",
+)
+_LEGACY_CLI_AND_STORAGE_TERMS: tuple[str, ...] = (
+    "graph.db",
+    "add decision",
+    "add constraint",
+    "list decisions",
+    "list constraints",
+    "list entities",
+    "--replaced-by",
+    "--graph-only",
+    "--decisions",
+    "--rationale",
+    "--entity",
+    "--decision-id",
+    "enforced_by",
+    "no mementic graph",
+    "query keywords",
+    "query search",
+    "mementic log",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -314,3 +344,14 @@ def test_unknown_command_exits_nonzero() -> None:
 def test_missing_required_arguments_exit_nonzero(project_dir: Path, args: list[str]) -> None:
     result = _run(*args)
     assert result.exit_code != 0
+
+
+def test_docs_and_templates_drop_legacy_cli() -> None:
+    """Updated docs, templates, and tooling contain no legacy CLI or SQLite store terms."""
+    violations: list[str] = []
+    for rel_path in _DOC_AND_TEMPLATE_PATHS:
+        content = (_REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        for term in _LEGACY_CLI_AND_STORAGE_TERMS:
+            if term in content:
+                violations.append(f"{rel_path}: {term!r}")
+    assert not violations, "Legacy terms found:\n" + "\n".join(violations)

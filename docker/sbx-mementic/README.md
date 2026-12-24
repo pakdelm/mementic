@@ -14,30 +14,31 @@ adds mementic.
 
 The kit image is not published; `sbx` builds it on demand from this directory.
 Pass the directory from your mementic checkout as `--kit` and run `sbx` from the
-repository that owns the graph:
+repository that owns the rules store:
 
 ```sh
 sbx run docker.io/docker/sbx-kit-shell:1.0.0 \
   --kit /path/to/mementic/docker/sbx-mementic --name mementic
 ```
 
-Inside the sandbox, initialize each repository that needs a graph:
+Inside the sandbox, initialize each repository that needs a rules store:
 
 ```sh
 mementic init
-mementic query keywords auth session
+mementic query auth session
 ```
 
-Each graph lives at `<repo>/.mementic/graph.db` and persists on the host.
-Use direct mode, not `--clone`: a clone breaks graph persistence because the
-agent edits the clone while the graph stays in the original workspace.
+Each rules store lives at `<repo>/.mementic/rules/` and persists on the host.
+Use direct mode, not `--clone`: a clone breaks persistence because the agent
+edits the clone while the original workspace keeps its own `.mementic/rules/`.
 
 The mixin does not set a workspace-root variable or change the agent's working
-directory. Each repository owns its graph: run mementic from the repository that
-owns the file. Passing a path from another repository is refused with an error
-naming the owning graph and the command to run. Repositories that receive the
-enforcement block another way, from a parent folder, a shared instruction file,
-or a hand-maintained `AGENTS.md`, can run `mementic init --graph-only`.
+directory. Each repository owns its rules store: run mementic from the
+repository that owns the file. Passing a path from another repository is refused
+with an error naming the owning store and the command to run. Repositories that
+receive the enforcement block another way, from a parent folder, a shared
+instruction file, or a hand-maintained `AGENTS.md`, can run
+`mementic init --rules-only`.
 
 ## What is in this directory
 
