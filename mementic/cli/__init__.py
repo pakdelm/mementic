@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+from dataclasses import dataclass
 from typing import Any
 
 import typer
@@ -13,20 +14,28 @@ from mementic.text import configure_utf8_streams
 
 configure_utf8_streams()
 
-_LAZY_COMMANDS: dict[str, tuple[str, str]] = {
-    "init": ("mementic.cli.init", "init"),
-    "query": ("mementic.cli.query", "query_app"),
-    "add": ("mementic.cli.add", "add_app"),
-    "deprecate": ("mementic.cli.deprecate", "deprecate"),
-    "list": ("mementic.cli.browse", "list_app"),
-    "history": ("mementic.cli.browse", "history"),
-    "log": ("mementic.cli.log", "log"),
-    "skill": ("mementic.cli.skill", "skill_app"),
-    "status": ("mementic.cli.status", "status"),
-    "check": ("mementic.cli.check", "check"),
-}
 
-_GROUP_ATTRS: frozenset[str] = frozenset({"query_app", "add_app", "list_app", "skill_app"})
+@dataclass(frozen=True, slots=True)
+class _LazyCommand:
+    """Deferred CLI command or subcommand group target."""
+
+    module: str
+    attr: str
+    is_group: bool = False
+
+
+_LAZY_COMMANDS: dict[str, _LazyCommand] = {
+    "init": _LazyCommand("mementic.cli.init", "init"),
+    "query": _LazyCommand("mementic.cli.query", "query_app", is_group=True),
+    "add": _LazyCommand("mementic.cli.add", "add"),
+    "reject": _LazyCommand("mementic.cli.add", "reject"),
+    "deprecate": _LazyCommand("mementic.cli.deprecate", "deprecate"),
+    "list": _LazyCommand("mementic.cli.browse", "list_rules"),
+    "history": _LazyCommand("mementic.cli.browse", "history"),
+    "skill": _LazyCommand("mementic.cli.skill", "skill_app", is_group=True),
+    "status": _LazyCommand("mementic.cli.status", "status"),
+    "check": _LazyCommand("mementic.cli.check", "check"),
+}
 
 
 class LazyTyperGroup(TyperGroup):
@@ -49,10 +58,9 @@ class LazyTyperGroup(TyperGroup):
         if target is None or name in self.commands:
             return
 
-        module_name, attr = target
-        source = getattr(importlib.import_module(module_name), attr)
+        source = getattr(importlib.import_module(target.module), target.attr)
         command: Any
-        if attr in _GROUP_ATTRS:
+        if target.is_group:
             command = typer.main.get_group(source)
         else:
             wrapper = typer.Typer(add_completion=False)

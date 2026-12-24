@@ -27,13 +27,16 @@ security updates.
 ## Security Model
 
 mementic is a local CLI. It runs no server, collects no telemetry, and makes no
-network requests at runtime. The knowledge graph is a local SQLite database at
-`.mementic/graph.db`; it is not encrypted and is readable by anyone with access
-to the file.
+network requests at runtime. The rules store consists of plain-text Markdown
+files with YAML frontmatter under `.mementic/rules/` (active rules and rejected
+alternatives) and `.mementic/archive/` (deprecated rules). These files are not
+encrypted and are readable by anyone with access to the repository.
 
 There is no LLM extraction, no API key handling, no keyring integration, no
-`capture` command, and no `init --deep` mode. Decisions and constraints are
-written explicitly with `mementic add`.
+`capture` command, and no `init --deep` mode. Rules and rejected alternatives
+are written explicitly with `mementic add` and `mementic reject` (or edited
+directly as Markdown).
 
-The graph belongs to the directory where `mementic init` was run. It is not
-synced or shared. Back it up like any other local file.
+The rules store belongs to the directory where `mementic init` was run and is
+designed to be tracked in Git alongside your codebase. Do not store secrets or
+credentials in `.mementic/rules/` or `.mementic/archive/`.

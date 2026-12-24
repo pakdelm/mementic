@@ -3,30 +3,21 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Generator
 from pathlib import Path
 
 import pytest
 
 import mementic.refs as refs_mod
+from mementic.models import Rule
 from mementic.refs import (
-    DEFAULT_REF_KINDS,
     MIN_PREFIX_LENGTH,
     AmbiguousRefError,
     RefCandidate,
+    resolve_rule_ref,
+    resolve_rule_refs,
     resolve_slug_ref,
-    resolve_store_ref,
-    resolve_store_refs,
 )
-from mementic.store import MementicStore
-
-
-@pytest.fixture
-def store() -> Generator[MementicStore, None, None]:
-    """Fresh in-memory store per test."""
-    s = MementicStore(db_path=":memory:")
-    yield s
-    s.close()
+from mementic.store import RuleStore
 
 
 @pytest.mark.parametrize(
@@ -175,59 +166,6 @@ def test_resolve_slug_ref_case_insensitive_exact_collision_raises_ambiguous() ->
     assert [c.id for c in exc_info.value.candidates] == ["Use-Alpha", "use-alpha"]
 
 
-def test_resolve_store_ref_scopes_by_kind(store: MementicStore) -> None:
-    """resolve_store_ref filters candidate scope by kinds."""
-    store.add_decision(
-        entry_id="use-sqlite",
-        title="Use SQLite",
-        rationale="Simple",
-        created_at="2024-01-01T00:00:00Z",
-    )
-    store.add_constraint(
-        entry_id="use-strict-types",
-        description="Use strict types",
-        created_at="2024-01-01T00:00:00Z",
-    )
-
-    assert resolve_store_ref(store, "use-", kinds=("decision",)) == RefCandidate(
-        kind="decision",
-        id="use-sqlite",
-        title="Use SQLite",
-    )
-    with pytest.raises(AmbiguousRefError):
-        resolve_store_ref(store, "use-", kinds=DEFAULT_REF_KINDS)
-
-
-def test_resolve_store_refs_queries_store_once_per_batch(store: MementicStore) -> None:
-    """resolve_store_refs fetches candidate rows once for the entire batch."""
-    store.add_decision(
-        entry_id="alpha-one",
-        title="Alpha One",
-        rationale="A",
-        created_at="2024-01-01T00:00:00Z",
-    )
-    store.add_constraint(
-        entry_id="beta-two",
-        description="Beta Two",
-        created_at="2024-01-01T00:00:00Z",
-    )
-    assert store._conn is not None
-
-    statements: list[str] = []
-    store._conn.set_trace_callback(statements.append)
-    try:
-        resolved = resolve_store_refs(store, ["alpha", "beta", "missing"])
-    finally:
-        store._conn.set_trace_callback(None)
-
-    assert len(statements) == 1
-    assert resolved == [
-        RefCandidate(kind="decision", id="alpha-one", title="Alpha One"),
-        RefCandidate(kind="constraint", id="beta-two", title="Beta Two"),
-        None,
-    ]
-
-
 def test_refs_module_has_no_rich_or_cli_imports() -> None:
     """mementic.refs stays pure with zero Rich or CLI imports."""
     assert MIN_PREFIX_LENGTH == 3
@@ -242,3 +180,59 @@ def test_refs_module_has_no_rich_or_cli_imports() -> None:
     assert not any(
         name.startswith(("rich", "typer", "mementic.cli", "mementic.console")) for name in imported
     )
+
+
+def test_resolve_rule_ref_active_and_archived(tmp_path: Path) -> None:
+    """resolve_rule_ref and resolve_rule_refs resolve active/archived rules and reject bad refs."""
+    store = RuleStore(tmp_path / ".mementic" / "rules", tmp_path / ".mementic" / "archive")
+    store.write_rule(
+        Rule(
+            id="use-plain-text",
+            kind="rule",
+            statement="Store rules in Markdown.",
+            why="Git-native.",
+            created_at="2026-12-23",
+        )
+    )
+    store.write_rule(
+        Rule(
+            id="use-plain-yaml",
+            kind="rejected",
+            statement="Store rules in raw YAML.",
+            why="Harder to read.",
+            created_at="2026-12-23",
+        )
+    )
+    store.write_rule(
+        Rule(
+            id="legacy-sqlite",
+            kind="rule",
+            statement="Use SQLite.",
+            why="Legacy.",
+            created_at="2026-12-01",
+        )
+    )
+    store.archive_rule("legacy-sqlite", deprecated_at="2026-12-23", reason="replaced")
+
+    assert resolve_rule_ref(store, "USE-PLAIN-TEXT").id == "use-plain-text"
+    assert resolve_rule_ref(store, "use-plain-t").id == "use-plain-text"
+
+    with pytest.raises(ValueError, match="not found"):
+        resolve_rule_ref(store, "legacy-sql")
+
+    archived = resolve_rule_ref(store, "LEG", include_archived=True)
+    assert archived.id == "legacy-sqlite"
+    assert archived.archived is True
+
+    batch = resolve_rule_refs(store, ["use-plain-y", "legacy-"], include_archived=True)
+    assert [rule.id for rule in batch] == ["use-plain-yaml", "legacy-sqlite"]
+
+    with pytest.raises(ValueError, match="at least 3"):
+        resolve_rule_ref(store, "us")
+
+    with pytest.raises(AmbiguousRefError) as exc_info:
+        resolve_rule_ref(store, "use-plain")
+    assert [c.id for c in exc_info.value.candidates] == ["use-plain-text", "use-plain-yaml"]
+
+    with pytest.raises(ValueError, match="not found"):
+        resolve_rule_ref(store, "does-not-exist", include_archived=True)

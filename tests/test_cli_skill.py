@@ -73,12 +73,12 @@ def test_skill_install_is_idempotent(bare_dir: Path) -> None:
 
 
 def test_skill_commands_do_not_mutate_existing_graph(bare_dir: Path) -> None:
-    """Neither skill install nor skill show modifies graph.db or AGENTS.md."""
+    """Neither skill install nor skill show modifies .mementic/rules/ or AGENTS.md."""
     init_result = _run("init")
     assert init_result.exit_code == 0, init_result.output
-    graph_db = bare_dir / ".mementic" / "graph.db"
+    rules_dir = bare_dir / ".mementic" / "rules"
     agents_md = bare_dir / "AGENTS.md"
-    graph_before = graph_db.read_bytes()
+    rules_before = sorted(p.name for p in rules_dir.iterdir())
     agents_before = agents_md.read_bytes()
 
     install_result = _run("skill", "install")
@@ -86,7 +86,7 @@ def test_skill_commands_do_not_mutate_existing_graph(bare_dir: Path) -> None:
 
     assert install_result.exit_code == 0, install_result.output
     assert show_result.exit_code == 0, show_result.output
-    assert graph_db.read_bytes() == graph_before
+    assert sorted(p.name for p in rules_dir.iterdir()) == rules_before
     assert agents_md.read_bytes() == agents_before
 
 
@@ -216,3 +216,38 @@ def test_skill_install_help_documents_dir_examples() -> None:
     assert "~/.claude/skills" in output
     assert "~/.agents/skills" in output
     assert "--user" not in output
+
+
+def test_bundled_extract_skill_uses_unified_rule_cli() -> None:
+    """Bundled mementic-extract skill targets .mementic/rules/ and the unified Rule CLI."""
+    skill = load_skill("mementic-extract")
+
+    for expected in (
+        ".mementic/rules/",
+        "mementic list -n 0 -c",
+        "mementic add",
+        "mementic reject",
+        "mementic deprecate",
+        "--scope",
+        "-e",
+        "rejected",
+    ):
+        assert expected in skill, f"missing expected instruction {expected!r} in SKILL.md"
+
+    for legacy in (
+        "graph.db",
+        "Decision",
+        "Constraint",
+        "add decision",
+        "add constraint",
+        "list decisions",
+        "list constraints",
+        "--replaced-by",
+        "--decision-id",
+        "--decisions",
+        "--entity",
+        "`-d`",
+        "-d ",
+        "mementic log",
+    ):
+        assert legacy not in skill, f"legacy term {legacy!r} still present in SKILL.md"

@@ -1,10 +1,10 @@
-"""Project path constants and CWD-local graph resolution for mementic.
+"""Project path constants and CWD-local rules store resolution for mementic.
 
-The graph is directory-local: the process working directory owns
-``.mementic/graph.db``. Resolution has no ancestor walk, no Git lookup, and no
+The rules store is directory-local: the process working directory owns
+``.mementic/rules/``. Resolution has no ancestor walk, no Git lookup, and no
 environment override. Entity paths are interpreted relative to that directory.
 Ancestors of an entity-path input are inspected only to refuse paths owned by
-another directory's graph; resolution never walks.
+another directory's store; resolution never walks.
 """
 
 from __future__ import annotations
@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MEMORY_DIR_NAME: str = ".mementic"
-GRAPH_DB_NAME: str = "graph.db"
+RULES_DIR_NAME: str = "rules"
+ARCHIVE_DIR_NAME: str = "archive"
 
 _SOURCE_EXTENSIONS: frozenset[str] = frozenset(
     {
@@ -100,10 +101,10 @@ _URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 
 def resolve_base_dir() -> Path:
-    """Return the process working directory as the graph anchor.
+    """Return the process working directory as the store anchor.
 
-    The graph is directory-local: the directory where mementic runs owns
-    ``.mementic/graph.db``. There is no ancestor walk, no Git lookup, and no
+    The rules store is directory-local: the directory where mementic runs owns
+    ``.mementic/rules/``. There is no ancestor walk, no Git lookup, and no
     environment override.
 
     Returns:
@@ -196,7 +197,7 @@ def memory_dir(base_dir: Path) -> Path:
     """Return the memory directory under ``base_dir``.
 
     Args:
-        base_dir: Directory that owns the graph.
+        base_dir: Directory that owns the rules store.
 
     Returns:
         Path to the ``.mementic`` directory.
@@ -204,16 +205,28 @@ def memory_dir(base_dir: Path) -> Path:
     return base_dir / MEMORY_DIR_NAME
 
 
-def graph_db_path(base_dir: Path) -> Path:
-    """Return the graph database path under ``base_dir``.
+def rules_dir(base_dir: Path) -> Path:
+    """Return the active rules directory under ``base_dir``.
 
     Args:
-        base_dir: Directory that owns the graph.
+        base_dir: Directory that owns the rules store.
 
     Returns:
-        Path to ``graph.db`` inside the memory directory.
+        Path to ``rules`` inside the memory directory.
     """
-    return memory_dir(base_dir) / GRAPH_DB_NAME
+    return memory_dir(base_dir) / RULES_DIR_NAME
+
+
+def archive_dir(base_dir: Path) -> Path:
+    """Return the archived rules directory under ``base_dir``.
+
+    Args:
+        base_dir: Directory that owns the rules store.
+
+    Returns:
+        Path to ``archive`` inside the memory directory.
+    """
+    return memory_dir(base_dir) / ARCHIVE_DIR_NAME
 
 
 def display_path(path: Path, base_dir: Path) -> str:
@@ -283,24 +296,24 @@ def _resolved_for_compare(path: Path) -> Path:
 
 
 def _owning_graph_dir(absolute: Path, base_dir: Path) -> Path | None:
-    """Return the nearest directory around ``absolute`` that owns a graph.
+    """Return the nearest directory around ``absolute`` that owns a rules store.
 
     The walk starts at the target itself, so a directory input is checked as a
     directory, and moves to its parents up to the filesystem root. The nearest
-    directory whose ``.mementic/graph.db`` exists owns the path, and it is the
-    current graph only when it is ``base_dir`` itself. A path owned by any
-    other graph -- a sibling, a nested graph, or a graph in an ancestor of
-    ``base_dir`` -- is foreign. A path that no directory owns is left alone. A
-    ``.mementic`` directory without ``graph.db`` does not own anything.
+    directory whose ``.mementic/rules/`` directory exists owns the path, and it
+    is the current store only when it is ``base_dir`` itself. A path owned by
+    any other store -- a sibling, a nested store, or a store in an ancestor of
+    ``base_dir`` -- is foreign. A path that no directory owns is left alone. An
+    empty ``.mementic`` directory without ``rules/`` does not own anything.
 
     Args:
         absolute: Normalized absolute target path; the target need not exist.
-        base_dir: Directory that owns the current invocation's graph.
+        base_dir: Directory that owns the current invocation's store.
 
     Returns:
-        The nearest directory whose ``.mementic/graph.db`` exists and is not
+        The nearest directory whose ``.mementic/rules/`` exists and is not
         ``base_dir``, or ``None`` when no other directory on the path owns a
-        graph.
+        store.
     """
     resolved_base = _resolved_for_compare(base_dir)
     candidate = absolute
@@ -308,7 +321,7 @@ def _owning_graph_dir(absolute: Path, base_dir: Path) -> Path | None:
         resolved_candidate = _resolved_for_compare(candidate)
         if resolved_candidate == resolved_base:
             return None
-        if graph_db_path(candidate).exists():
+        if rules_dir(candidate).is_dir():
             return candidate
         parent = candidate.parent
         if parent == candidate:
@@ -324,7 +337,7 @@ class ForeignGraphPathError(ValueError):
     with exit code 1, so refusing never writes to either graph.
 
     Attributes:
-        owning_dir: Absolute directory that contains ``.mementic/graph.db``.
+        owning_dir: Absolute directory that contains ``.mementic/rules/``.
         relative_path: POSIX path of the target relative to ``owning_dir``.
     """
 
@@ -377,9 +390,14 @@ class ProjectPaths:
         return memory_dir(self.store_root)
 
     @property
-    def graph_db(self) -> Path:
-        """Return the graph database path under the store root."""
-        return self.memory_path / GRAPH_DB_NAME
+    def rules_dir(self) -> Path:
+        """Return the active rules directory under the store root."""
+        return rules_dir(self.store_root)
+
+    @property
+    def archive_dir(self) -> Path:
+        """Return the archived rules directory under the store root."""
+        return archive_dir(self.store_root)
 
     @property
     def agents_md(self) -> Path:

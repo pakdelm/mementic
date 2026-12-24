@@ -8,28 +8,31 @@ from pathlib import Path
 import pytest
 
 from mementic.paths import (
-    GRAPH_DB_NAME,
+    ARCHIVE_DIR_NAME,
     MEMORY_DIR_NAME,
+    RULES_DIR_NAME,
     ForeignGraphPathError,
     ProjectPaths,
+    archive_dir,
     canonical_entity_path,
     clean_entity_path,
     display_path,
-    graph_db_path,
     memory_dir,
     resolve_base_dir,
+    rules_dir,
 )
 
 
 def test_name_constants_match_layout() -> None:
-    """Memory dir name composes into the graph database path."""
+    """Memory dir name composes into the rules and archive directory paths."""
     base = Path("/some/repo")
     assert memory_dir(base) == base / MEMORY_DIR_NAME == base / ".mementic"
-    assert graph_db_path(base) == base / ".mementic" / GRAPH_DB_NAME
+    assert rules_dir(base) == base / ".mementic" / RULES_DIR_NAME
+    assert archive_dir(base) == base / ".mementic" / ARCHIVE_DIR_NAME
 
 
 def test_resolve_base_dir_is_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The graph is anchored at the process CWD."""
+    """The rules store is anchored at the process CWD."""
     monkeypatch.chdir(tmp_path)
 
     assert resolve_base_dir() == tmp_path.resolve()
@@ -38,10 +41,9 @@ def test_resolve_base_dir_is_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_resolve_base_dir_ignores_ancestor_markers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An ancestor .git or .mementic/graph.db does not move the anchor."""
+    """An ancestor .git or .mementic/rules/ does not move the anchor."""
     (tmp_path / ".git").mkdir()
-    (tmp_path / MEMORY_DIR_NAME).mkdir()
-    (tmp_path / MEMORY_DIR_NAME / GRAPH_DB_NAME).write_text("", encoding="utf-8")
+    rules_dir(tmp_path).mkdir(parents=True)
     nested = tmp_path / "repo-a" / "src"
     nested.mkdir(parents=True)
     monkeypatch.chdir(nested)
@@ -51,9 +53,9 @@ def test_resolve_base_dir_ignores_ancestor_markers(
 
 def test_display_path_is_relative_under_base(tmp_path: Path) -> None:
     """Paths under the project render relative to it with / separators."""
-    path = tmp_path / MEMORY_DIR_NAME / GRAPH_DB_NAME
+    path = rules_dir(tmp_path)
 
-    assert display_path(path, tmp_path) == f"{MEMORY_DIR_NAME}/{GRAPH_DB_NAME}"
+    assert display_path(path, tmp_path) == f"{MEMORY_DIR_NAME}/{RULES_DIR_NAME}"
 
 
 def test_display_path_keeps_outside_paths_absolute(tmp_path: Path) -> None:
@@ -82,7 +84,8 @@ def test_project_paths_from_cwd_uses_cwd(tmp_path: Path, monkeypatch: pytest.Mon
 
     assert paths.base_dir == tmp_path.resolve()
     assert paths.store_root == tmp_path.resolve()
-    assert paths.graph_db == tmp_path / ".mementic" / "graph.db"
+    assert paths.rules_dir == tmp_path / ".mementic" / "rules"
+    assert paths.archive_dir == tmp_path / ".mementic" / "archive"
     assert paths.agents_md == tmp_path / "AGENTS.md"
 
 
@@ -95,7 +98,8 @@ def test_project_paths_resolves_store_paths_against_store_root(
     paths = ProjectPaths(base_dir=base, store_root=store_root)
 
     assert paths.memory_path == store_root / MEMORY_DIR_NAME
-    assert paths.graph_db == store_root / ".mementic" / "graph.db"
+    assert paths.rules_dir == store_root / ".mementic" / "rules"
+    assert paths.archive_dir == store_root / ".mementic" / "archive"
     assert paths.agents_md == base / "AGENTS.md"
 
 
@@ -248,9 +252,8 @@ def test_project_paths_canonical_entity_path_method(tmp_path: Path) -> None:
 
 
 def _write_graph(directory: Path) -> None:
-    """Create a minimal ``.mementic/graph.db`` marker under ``directory``."""
-    graph_db_path(directory).parent.mkdir(parents=True, exist_ok=True)
-    graph_db_path(directory).write_text("", encoding="utf-8")
+    """Create a minimal ``.mementic/rules/`` marker under ``directory``."""
+    rules_dir(directory).mkdir(parents=True, exist_ok=True)
 
 
 def test_foreign_graph_path_error_is_value_error(tmp_path: Path) -> None:
@@ -441,3 +444,28 @@ def test_canonical_entity_path_refuses_directory_target(tmp_path: Path) -> None:
 
     assert excinfo.value.owning_dir == repo_b
     assert excinfo.value.relative_path == "src"
+
+
+def test_rules_dir_ownership_and_foreign_path_refusal(tmp_path: Path) -> None:
+    """Ownership checks ``.mementic/rules/`` only (not ``graph.db``) and refuses foreign stores."""
+    repo_a = tmp_path / "repo-a"
+    repo_b = tmp_path / "repo-b"
+    legacy_only = tmp_path / "legacy-only"
+
+    (repo_a / ".mementic" / "rules").mkdir(parents=True)
+    (repo_b / ".mementic" / "rules").mkdir(parents=True)
+    (legacy_only / ".mementic").mkdir(parents=True)
+    (legacy_only / ".mementic" / "graph.db").write_bytes(b"")
+
+    # Local path under repo_a is accepted.
+    assert canonical_entity_path(repo_a, "src/app.py") == "src/app.py"
+
+    # Path owned by sibling repo_b's .mementic/rules/ is refused.
+    with pytest.raises(ForeignGraphPathError) as excinfo:
+        canonical_entity_path(repo_a, "../repo-b/src/auth.py")
+    assert excinfo.value.owning_dir == repo_b
+    assert excinfo.value.relative_path == "src/auth.py"
+
+    # A directory containing only legacy .mementic/graph.db (no rules/) does NOT own paths.
+    canonical = canonical_entity_path(repo_a, "../legacy-only/src/old.py")
+    assert canonical == (legacy_only / "src" / "old.py").as_posix()

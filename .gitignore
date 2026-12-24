@@ -20,8 +20,8 @@ build/
 # OpenCode
 /.opencode/node_modules/
 
-# Mementic runtime (graph.db lives in the repo-root .mementic/ directory)
-/.mementic/
+# Mementic legacy local DB backups (rules live in Git-tracked .mementic/rules/)
+/.mementic/graph.db*
 audit.jsonl
 
 # Antigravity sandbox session persistence

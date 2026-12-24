@@ -20,12 +20,15 @@ import tempfile
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
-from mementic.git import is_git_work_tree
 from mementic.paths import MEMORY_DIR_NAME
 
 START_MARKER = "<!-- mementic:start -->"
 END_MARKER = "<!-- mementic:end -->"
 SKILL_FILENAME: str = "SKILL.md"
+GITIGNORE_MEMORY_DIR_HINT: str = (
+    ".gitignore ignores .mementic/; remove '.mementic/' from .gitignore "
+    "so rules are tracked in Git."
+)
 
 
 def load_template() -> str:
@@ -107,47 +110,27 @@ def _ignore_pattern(line: str) -> str | None:
     return pattern.rstrip("/")
 
 
-def sync_gitignore(base_dir: Path, *, label: str | None = None) -> str | None:
-    """Ensure the memory directory is ignored by Git.
+def is_memory_dir_gitignored(base_dir: Path) -> bool:
+    """Return ``True`` when ``base_dir / '.gitignore'`` ignores ``.mementic/``.
 
-    Does nothing outside a Git work tree or when the entry already exists.
-    Returns a status or warning message in the other cases.
+    Read-only: never creates or modifies ``.gitignore``. Returns ``False`` when
+    ``.gitignore`` does not exist, cannot be read, or only ignores specific
+    sub-paths inside ``.mementic/``.
 
     Args:
         base_dir: Directory that owns ``.mementic/``.
-        label: Path to show in the status message. Defaults to the full path.
 
     Returns:
-        A status message when the file changed or could not be written, and
-        ``None`` when the directory is not a Git work tree or the entry is
-        already present.
+        ``True`` if an active ignore rule covers ``.mementic/``.
     """
-    if not is_git_work_tree(base_dir):
-        return None
-
     gitignore = base_dir / ".gitignore"
-    entry = f"{MEMORY_DIR_NAME}/"
-    shown = label or str(gitignore)
-
+    if not gitignore.is_file():
+        return False
     try:
-        content = _read_text_preserving_newlines(gitignore) if gitignore.exists() else ""
-    except OSError as exc:
-        return f"Warning: could not read {shown}: {exc}. Add '{entry}' manually."
-
-    if any(_ignore_pattern(line) == MEMORY_DIR_NAME for line in content.splitlines()):
-        return None
-
-    newline = "\r\n" if "\r\n" in content else "\n"
-    separator = ""
-    if content:
-        separator = newline if content.endswith("\n") else newline * 2
-
-    try:
-        _write_text_atomic(gitignore, f"{content}{separator}{entry}{newline}")
-    except OSError as exc:
-        return f"Warning: could not write {shown}: {exc}. Add '{entry}' manually."
-
-    return f"Added {entry} to {shown}."
+        content = _read_text_preserving_newlines(gitignore)
+    except OSError:
+        return False
+    return any(_ignore_pattern(line) == MEMORY_DIR_NAME for line in content.splitlines())
 
 
 def sync_enforcement(agents_md_path: Path, *, label: str | None = None) -> str:

@@ -21,23 +21,12 @@ if TYPE_CHECKING:
 from mementic.cli import context
 from mementic.cli.query_files import files
 from mementic.context import (
-    CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
-    CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
-    build_context_pack,
-    format_constraint_line,
-    format_evolution,
-    search_store,
+    CONTEXT_PACK_DEFAULT_MAX_TOKENS,
+    build_rule_context_pack,
+    format_rule_file_history,
 )
+from mementic.store import RuleFormatError
 from mementic.text import sanitize
-
-_STOP_WORDS_HINT = (
-    "No searchable terms left after removing common stop words. Try specific topic keywords."
-)
-
-_COL_ID: str = "ID"
-_COL_TITLE: str = "Title"
-_COL_DESCRIPTION: str = "Description"
-_COL_RATIONALE: str = "Rationale"
 
 _USAGE_PREFIX: str = "Usage: "
 _FREE_TEXT_METAVAR: str = "<topic or question>"
@@ -112,36 +101,30 @@ class QueryTyperGroup(TyperGroup):
 
 query_app = typer.Typer(
     cls=QueryTyperGroup,
-    help="Search and retrieve from the knowledge graph",
+    help="Search and retrieve from the rules store",
 )
 
 
-def _run_pack_query(
-    terms: list[str],
-    *,
-    compact: bool,
-) -> None:
-    """Run a live-only context-pack query with missing-path annotations."""
+def _run_rule_query(terms: list[str], *, compact: bool) -> None:
+    """Run a unified active-rules context-pack query for both Rich and compact modes."""
     paths = context.resolve_paths()
     with context.resolve_store(paths) as store:
-        constraints = store.get_live_constraints()
-        decisions = store.get_live_decisions()
+        try:
+            active_rules = store.list_rules(archived=False)
+        except (RuleFormatError, OSError) as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
 
-    result = build_context_pack(
-        decisions,
-        constraints,
-        max_constraint_tokens=CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
-        max_decision_tokens=CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
+    result = build_rule_context_pack(
+        active_rules,
+        max_tokens=CONTEXT_PACK_DEFAULT_MAX_TOKENS,
         keywords=terms,
         path_exists=paths.entity_exists,
     )
     stats = result.stats
     display_terms = result.normalized_terms or terms
     kw_list = ", ".join(display_terms)
-    typer.echo(
-        f"[mementic: {stats.shown_constraints} of {stats.matched_constraints} constraints, "
-        f"{stats.shown_decisions} of {stats.matched_decisions} decisions | {kw_list}]"
-    )
+    typer.echo(f"[mementic: {stats.shown_rules} of {stats.matched_rules} rules | {kw_list}]")
     if compact:
         typer.echo(sanitize(result.text))
         return
@@ -156,10 +139,7 @@ def _run_pack_query(
         text,
     )
 
-    summary = text(
-        f"[{COLOR_DIM}]{stats.shown_constraints} of {stats.matched_constraints} constraints, "
-        f"{stats.shown_decisions} of {stats.matched_decisions} decisions[/]"
-    )
+    summary = text(f"[{COLOR_DIM}]{stats.shown_rules} of {stats.matched_rules} rules[/]")
     console.print(
         panel(
             summary,
@@ -168,111 +148,6 @@ def _run_pack_query(
             title=f"Context pack: {escape(kw_list)}",
         )
     )
-
-
-def _run_human_search(terms: list[str], *, show_rationale: bool) -> None:
-    """Run an FTS5 BM25 human-readable query including deprecated entries."""
-    with context.resolve_store() as store:
-        store_result = search_store(store, terms)
-
-    search_result = store_result.search
-    decision_successors = store_result.decision_successors
-    constraint_successors = store_result.constraint_successors
-
-    raw_query = " ".join(terms)
-    display_terms = (
-        ", ".join(search_result.normalized_terms) if search_result.normalized_terms else raw_query
-    )
-    typer.echo(
-        f"[mementic: {len(search_result.constraints)} constraints, "
-        f"{len(search_result.decisions)} decisions | {display_terms}]"
-    )
-
-    from mementic.cli.views import SUPERSEDED_HEADER, format_successor_cell
-    from mementic.console import (
-        COLOR_HEADER,
-        COLOR_ID,
-        COLOR_WARN,
-        console,
-        escape,
-        panel,
-        table,
-        text,
-    )
-
-    if search_result.all_stop_words:
-        console.print(text(_STOP_WORDS_HINT))
-        return
-
-    panel_lines: list[Any] = []
-    if search_result.decisions:
-        decisions_table = table(
-            show_header=bool(decision_successors) or show_rationale,
-            show_edge=False,
-            padding=(0, 1),
-        )
-        decisions_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
-        decisions_table.add_column(_COL_TITLE, overflow="fold")
-        if show_rationale:
-            decisions_table.add_column(_COL_RATIONALE, overflow="fold")
-        if decision_successors:
-            decisions_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN, overflow="fold")
-        for decision_match in search_result.decisions:
-            decision = decision_match.entry
-            row = [escape(decision.id), escape(decision.title)]
-            if show_rationale:
-                row.append(escape(decision.rationale))
-            if decision_successors:
-                successors = decision_successors.get(decision.id, [])
-                row.append(escape(format_successor_cell(successors)))
-            decisions_table.add_row(*row)
-        panel_lines.append(
-            text(f"[{COLOR_HEADER} bold]Decisions ({len(search_result.decisions)})[/]")
-        )
-        panel_lines.append(decisions_table)
-
-    if search_result.constraints:
-        if panel_lines:
-            panel_lines.append(text(""))
-        constraints_table = table(
-            show_header=bool(constraint_successors) or show_rationale,
-            show_edge=False,
-            padding=(0, 1),
-        )
-        constraints_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
-        constraints_table.add_column(_COL_DESCRIPTION, overflow="fold")
-        if constraint_successors:
-            constraints_table.add_column(SUPERSEDED_HEADER, style=COLOR_WARN, overflow="fold")
-        for constraint_match in search_result.constraints:
-            constraint = constraint_match.entry
-            row = [escape(constraint.id), escape(constraint.description)]
-            if constraint_successors:
-                successors = constraint_successors.get(constraint.id, [])
-                row.append(escape(format_successor_cell(successors)))
-            constraints_table.add_row(*row)
-        panel_lines.append(
-            text(f"[{COLOR_HEADER} bold]Constraints ({len(search_result.constraints)})[/]")
-        )
-        panel_lines.append(constraints_table)
-
-    if not panel_lines:
-        console.print(text(f'No matches for "{escape(raw_query)}".'))
-        return
-    console.print(panel(*panel_lines, title=f'Search: "{escape(raw_query)}"'))
-
-
-def _run_query(
-    terms: list[str],
-    *,
-    compact: bool = False,
-    include_deprecated: bool = True,
-    show_rationale: bool = True,
-) -> None:
-    """Dispatch a query across compact pack and human search modes."""
-    if compact or not include_deprecated:
-        _run_pack_query(terms, compact=compact)
-        return
-    _run_human_search(terms, show_rationale=show_rationale)
 
 
 @query_app.command(name="_query", hidden=True, cls=_DefaultQueryCommand)
@@ -289,7 +164,7 @@ def _query(
         help="Agent-friendly output: summary line plus undecorated pack text",
     ),
 ) -> None:
-    """Search constraints and decisions by natural-language question or keywords."""
+    """Search active rules and rejected alternatives by natural-language question or keywords."""
     if not terms:
         typer.echo(
             "Error: Missing search terms. "
@@ -297,39 +172,13 @@ def _query(
             err=True,
         )
         raise typer.Exit(code=2)
-    _run_query(
-        terms,
-        compact=compact,
-        include_deprecated=True,
-        show_rationale=True,
-    )
-
-
-@query_app.command(hidden=True)
-def keywords(
-    keywords: list[str] = typer.Argument(
-        ..., help="Keywords for matching (e.g. auth login session pydantic)"
-    ),
-    compact: bool = typer.Option(
-        False,
-        "--compact",
-        "-c",
-        help="Agent-friendly output: summary line plus undecorated pack text",
-    ),
-) -> None:
-    """Return ranked context pack of constraints and decisions matched by keywords."""
-    _run_query(
-        keywords,
-        compact=compact,
-        include_deprecated=False,
-        show_rationale=False,
-    )
+    _run_rule_query(terms, compact=compact)
 
 
 @query_app.command()
 def file(
-    path: str = typer.Argument(..., help="File path to trace evolution for"),
-    prefix: bool = typer.Option(False, "--prefix", help="Use prefix matching for entity paths"),
+    path: str = typer.Argument(..., help="File path to inspect scoped rules for"),
+    prefix: bool = typer.Option(False, "--prefix", help="Use prefix matching for scope paths"),
     compact: bool = typer.Option(
         False,
         "--compact",
@@ -337,78 +186,57 @@ def file(
         help="Agent-friendly output: summary line plus undecorated pack text",
     ),
 ) -> None:
-    """Show constraints and decisions affecting a specific file."""
+    """Show active rules and rejected alternatives affecting a specific file."""
     paths = context.resolve_paths()
     try:
         canonical_path = paths.canonical_entity_path(path)
     except ValueError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    # Canonicalizing runs the path through Path, which drops a trailing
-    # separator. Stored entity paths never end with one, so the separator is
-    # what bounds a prefix match to a directory rather than a sibling name
-    # (``repo-a/src`` vs ``repo-a/src-legacy``); restore it for directory
-    # prefixes.
     if prefix and path.strip().endswith(("/", "\\")) and canonical_path:
         if not canonical_path.endswith("/"):
             canonical_path += "/"
     with context.resolve_store(paths) as store:
-        constraints = store.get_constraints_for_path(
-            canonical_path, prefix=prefix, path_exists=paths.entity_exists
-        )
-        decisions = store.get_decisions_for_path(
-            canonical_path, prefix=prefix, path_exists=paths.entity_exists
-        )
+        try:
+            rules = store.get_rules_for_path(canonical_path, prefix=prefix)
+        except (RuleFormatError, OSError) as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
 
-    evolution_text = format_evolution(canonical_path, decisions)
-    if constraints:
-        evolution_text += "\n\n### Constraints\n"
-        for constraint in constraints:
-            evolution_text += format_constraint_line(constraint) + "\n"
-    typer.echo(
-        f"[mementic: {len(constraints)} constraints, {len(decisions)} decisions | {canonical_path}]"
-    )
+    body = format_rule_file_history(canonical_path, rules, path_exists=paths.entity_exists)
+    typer.echo(f"[mementic: {len(rules)} rules | {canonical_path}]")
     if compact:
-        typer.echo(sanitize(evolution_text))
+        typer.echo(sanitize(body))
         return
 
     from mementic.console import console, escape, markdown, panel
 
-    console.print(panel(markdown(evolution_text), title=f"File history: {escape(canonical_path)}"))
-
-
-@query_app.command(hidden=True)
-def search(
-    terms: list[str] = typer.Argument(
-        ..., help="Search terms for titles, rationales, and descriptions"
-    ),
-) -> None:
-    """Full-text search across decisions and constraints.
-
-    Deprecated entries stay searchable.
-    """
-    _run_query(terms, include_deprecated=True, show_rationale=False)
+    console.print(panel(markdown(body), title=f"File rules: {escape(canonical_path)}"))
 
 
 @query_app.command()
 def stats() -> None:
-    """Show graph statistics."""
+    """Show rules store statistics."""
     from mementic.console import console, kv_table, panel
 
     with context.resolve_store() as store:
-        graph_stats = store.stats()
+        try:
+            rule_stats = store.stats()
+        except (RuleFormatError, OSError) as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
     stats_table = kv_table()
     stats_table.add_column("Metric", style="bold", width=20)
     stats_table.add_column("Value", justify="right")
     labels = {
-        "decisions": "Decisions",
-        "constraints": "Constraints",
-        "paths": "Entry paths",
-        "deprecated": "Deprecated",
+        "rules": "Rules",
+        "rejected": "Rejected",
+        "scoped_paths": "Scoped paths",
+        "archived": "Archived",
     }
-    for key, value in graph_stats.items():
+    for key, value in rule_stats.items():
         stats_table.add_row(labels.get(key, key.title()), str(value))
-    console.print(panel(stats_table, title="Graph statistics"))
+    console.print(panel(stats_table, title="Rules statistics"))
 
 
 query_app.command(name="files")(files)

@@ -23,6 +23,7 @@ classifiers = [
     "Topic :: Software Development :: Version Control",
 ]
 dependencies = [
+    "PyYAML>=6.0",
     "rich>=13.0",
     "typer>=0.9",
 ]
@@ -69,6 +70,7 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.4",
+    "types-PyYAML",
 ]
 
 [tool.pytest.ini_options]

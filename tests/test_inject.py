@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.resources
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,11 +12,11 @@ from mementic.cli import _LAZY_COMMANDS
 from mementic.inject import (
     END_MARKER,
     START_MARKER,
+    is_memory_dir_gitignored,
     list_bundled_skills,
     load_skill,
     load_template,
     sync_enforcement,
-    sync_gitignore,
     sync_skills,
 )
 
@@ -62,22 +61,22 @@ def test_load_template_contains_cli_commands() -> None:
     for command in (
         "mementic query -c",
         "mementic check --base",
-        "add decision",
-        "add constraint",
-        "deprecate",
-        "history",
+        "mementic add",
+        "mementic reject",
+        "mementic deprecate",
+        "mementic history",
     ):
         assert command in template, f"Template missing reference to {command}"
 
 
 def test_load_template_omits_mandatory_file_gate_and_notes_optional_entity() -> None:
-    """The mandatory file gate is removed and --entity/-e is documented as optional."""
+    """The mandatory file gate is removed and --scope/-e is documented as optional."""
     template = load_template()
     assert "File gate" not in template
     assert "query file" not in template
     assert "query files" not in template
-    assert "pass optional" in template
-    assert "`--entity` / `-e PATH`" in template
+    assert "pass\n   optional" in template or "pass optional" in template
+    assert "`--scope` / `-e PATH`" in template
 
 
 def test_load_template_uses_unified_query_command() -> None:
@@ -96,7 +95,7 @@ def test_load_template_keeps_three_steps_within_line_budget() -> None:
 
 
 def test_load_template_enforces_quiet_human_gated_contract() -> None:
-    """The template omits noisy echoes/inline writes and gates graph mutations."""
+    """The template omits noisy echoes/inline writes and gates rule mutations."""
     template = load_template()
 
     for forbidden in (
@@ -111,7 +110,7 @@ def test_load_template_enforces_quiet_human_gated_contract() -> None:
     ):
         assert forbidden not in template, f"Unexpected stale wording: {forbidden}"
 
-    assert "Never write to the graph inline" in template
+    assert "Never write rules inline" in template
     assert "text, why," in template
     assert "optional scope" in template
     assert "Approve/Skip" in template
@@ -123,7 +122,7 @@ def test_enforcement_commands_resolve_in_lazy_commands() -> None:
     """Every mementic subcommand named in enforcement.md resolves in _LAZY_COMMANDS."""
     template = load_template()
     commands = set(re.findall(r"`mementic ([a-z][a-z0-9-]*)", template))
-    assert commands >= {"query", "check", "add", "deprecate", "history"}
+    assert commands >= {"query", "check", "add", "reject", "deprecate", "history"}
     assert commands <= set(_LAZY_COMMANDS)
 
 
@@ -250,84 +249,6 @@ def test_sync_enforcement_leaves_target_untouched_on_replace_failure(
     assert "Warning" in result
     assert md.read_text(encoding="utf-8") == original
     assert list(tmp_path.glob(".AGENTS.md.*.tmp")) == []
-
-
-def test_sync_gitignore_adds_entry_in_git_work_tree(tmp_path: Path) -> None:
-    """A Git work tree gets .mementic/ appended to .gitignore."""
-    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
-
-    result = sync_gitignore(tmp_path)
-
-    assert result is not None
-    assert "Added" in result
-    assert ".mementic/" in (tmp_path / ".gitignore").read_text(encoding="utf-8")
-
-
-def test_sync_gitignore_is_idempotent(tmp_path: Path) -> None:
-    """A second sync does not duplicate the entry."""
-    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
-    sync_gitignore(tmp_path)
-
-    assert sync_gitignore(tmp_path) is None
-    content = (tmp_path / ".gitignore").read_text(encoding="utf-8")
-    assert content.count(".mementic/") == 1
-
-
-def test_sync_gitignore_skips_non_git_directory(tmp_path: Path) -> None:
-    """Outside a Git work tree no .gitignore is created."""
-    assert sync_gitignore(tmp_path) is None
-    assert not (tmp_path / ".gitignore").exists()
-
-
-def test_sync_gitignore_warns_when_write_fails(tmp_path: Path, monkeypatch) -> None:
-    """A read-only .gitignore returns the exact line to add."""
-    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
-
-    def fail(path: Path, content: str) -> None:
-        raise PermissionError("read-only")
-
-    monkeypatch.setattr("mementic.inject._write_text_atomic", fail)
-
-    result = sync_gitignore(tmp_path)
-
-    assert result is not None
-    assert "Warning" in result
-    assert ".mementic/" in result
-
-
-@pytest.mark.parametrize("entry", ["/.mementic/", ".mementic", ".mementic/**", "**/.mementic/"])
-def test_sync_gitignore_recognizes_equivalent_entries(tmp_path: Path, entry: str) -> None:
-    """Equivalent ignore entries are not duplicated."""
-    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
-    gitignore = tmp_path / ".gitignore"
-    original = f"# Python\n{entry}\n".encode()
-    gitignore.write_bytes(original)
-
-    assert sync_gitignore(tmp_path) is None
-    assert gitignore.read_bytes() == original
-
-
-def test_sync_gitignore_preserves_line_endings(tmp_path: Path) -> None:
-    """Appending an entry keeps the file's CRLF endings."""
-    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
-    gitignore = tmp_path / ".gitignore"
-    gitignore.write_bytes(b"# Python\r\n*.pyc\r\n")
-
-    sync_gitignore(tmp_path)
-
-    assert gitignore.read_bytes() == b"# Python\r\n*.pyc\r\n\r\n.mementic/\r\n"
-
-
-def test_sync_gitignore_preserves_non_utf8_bytes(tmp_path: Path) -> None:
-    """A non-UTF-8 comment survives the append unchanged."""
-    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
-    gitignore = tmp_path / ".gitignore"
-    gitignore.write_bytes(b"# caf\xe9\n")
-
-    result = sync_gitignore(tmp_path)
-
-    assert result is not None
-    assert gitignore.read_bytes() == b"# caf\xe9\n\n.mementic/\n"
 
 
 def test_sync_enforcement_preserves_crlf(tmp_path: Path) -> None:
@@ -554,7 +475,7 @@ def test_bundled_mementic_extract_commands_and_workflow() -> None:
     text = load_skill("mementic-extract")
 
     commands = set(re.findall(r"`mementic ([a-z][a-z0-9-]*)", text))
-    assert commands >= {"status", "init", "list", "query", "add", "deprecate", "check"}
+    assert commands >= {"status", "init", "list", "query", "add", "reject", "deprecate", "check"}
     assert commands <= set(_LAZY_COMMANDS)
 
     assert re.search(r"\bmementic_[a-z_]+\b", text) is None
@@ -564,14 +485,50 @@ def test_bundled_mementic_extract_commands_and_workflow() -> None:
     assert step_numbers == ["1", "2", "3", "4", "5"]
 
     for required_token in (
-        "-n 0 -c",
-        "--rationale",
-        "-d",
+        ".mementic/rules/",
+        "mementic list -n 0 -c",
+        "--why",
+        "--instead",
+        "--scope",
         "-e",
-        "--replaced-by",
+        "--reason",
         "CHECK_GLOBAL_LIMIT",
-        "mementic check --decisions",
-        "mementic list decisions -n 0 -c",
-        "mementic list constraints -n 0 -c",
+        "mementic check",
+        "mementic reject",
     ):
         assert required_token in text, f"SKILL.md missing required guidance token: {required_token}"
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (None, False),
+        ("", False),
+        ("*.pyc\n.venv/\n", False),
+        ("# .mementic/\n", False),
+        ("!.mementic/\n", False),
+        ("/.mementic/graph.db*\n", False),
+        (".mementic/\n", True),
+        ("/.mementic/\n", True),
+        (".mementic\n", True),
+        ("/.mementic\n", True),
+        (".mementic/**\n", True),
+        ("**/.mementic/\n", True),
+    ],
+)
+def test_is_memory_dir_gitignored_read_only(
+    tmp_path: Path,
+    content: str | None,
+    expected: bool,
+) -> None:
+    """is_memory_dir_gitignored detects .mementic/ ignores without mutating .gitignore."""
+    gitignore = tmp_path / ".gitignore"
+    if content is not None:
+        gitignore.write_text(content, encoding="utf-8")
+
+    assert is_memory_dir_gitignored(tmp_path) is expected
+
+    if content is None:
+        assert not gitignore.exists()
+    else:
+        assert gitignore.read_text(encoding="utf-8") == content

@@ -7,9 +7,9 @@ Run from the repository root:
 Requires the ``sbx`` CLI with kit builder support. The builder sandbox downloads
 the pinned tag archive and builds the kit, so a host Docker CLI is not required.
 The script creates a temporary workspace, starts a sandbox from the committed kit
-directory, initializes the graph, writes one decision, and checks that the root
-graph persists on the host while a child repository reports no graph. It removes
-the sandbox and temporary workspace unless ``--keep`` is given.
+directory, initializes the rules store, writes one rule, and checks that the root
+rules store persists on the host while a child repository reports no rules store.
+It removes the sandbox and temporary workspace unless ``--keep`` is given.
 """
 
 from __future__ import annotations
@@ -102,11 +102,10 @@ def _smoke_one(
                 name,
                 "mementic",
                 "add",
-                "decision",
                 "Use JWT Auth",
-                "-r",
+                "--why",
                 "Token-based authentication",
-                "-e",
+                "--scope",
                 entity,
             ]
         )
@@ -122,9 +121,9 @@ def _smoke_one(
                 "-c",
             ]
         )
-        host_graph = workspace / ".mementic" / "graph.db"
-        if not host_graph.exists():
-            raise RuntimeError(f"host graph missing after sandbox write: {host_graph}")
+        host_rule = workspace / ".mementic" / "rules" / "use-jwt-auth.md"
+        if not host_rule.is_file():
+            raise RuntimeError(f"host rule missing after sandbox write: {host_rule}")
 
         # --workdir resolves inside the sandbox, so map the host child path
         # through the sandbox's own workspace path.
@@ -144,10 +143,10 @@ def _smoke_one(
             check=False,
         )
         if child_result.returncode == 0:
-            raise RuntimeError(f"child repo {child_rel} unexpectedly found a graph")
+            raise RuntimeError(f"child repo {child_rel} unexpectedly found a rules store")
         child_output = f"{child_result.stdout}\n{child_result.stderr}".lower()
-        if "no mementic graph" not in child_output:
-            raise RuntimeError(f"child repo {child_rel} failed without the no-graph message")
+        if "no mementic rules store" not in child_output:
+            raise RuntimeError(f"child repo {child_rel} failed without the no-store message")
         if (child / ".mementic").exists():
             raise RuntimeError(f"child repo {child_rel} created .mementic")
         print(f"ok: {layout} layout")

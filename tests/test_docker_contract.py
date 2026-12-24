@@ -1,4 +1,4 @@
-"""Docker contract test for the CWD-local graph and the installed CLI."""
+"""Docker contract test for the CWD-local rules store and the installed CLI."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def _make_workspace(tmp_path: Path, layout: str) -> tuple[Path, Path, str, str]:
 
 
 @pytest.mark.parametrize("layout", ["single", "multi"])
-def test_cwd_local_graph_in_container(tmp_path: Path, layout: str) -> None:
+def test_cwd_local_rules_store_in_container(tmp_path: Path, layout: str) -> None:
     if not _docker_available():
         pytest.fail("Docker is required for -m docker tests")
     wheel = _build_wheel(tmp_path)
@@ -80,8 +80,9 @@ set -eu
 pip install --no-cache-dir /wheels/*.whl
 mementic init
 test -f AGENTS.md
-test -f .mementic/graph.db
-mementic add decision "Use JWT Auth" -r "Token-based authentication" -e {entity_rel}
+test -d .mementic/rules
+mementic add "Use JWT Auth" --why "Token-based authentication" -e {entity_rel}
+test -f .mementic/rules/use-jwt-auth.md
 mementic query file {entity_rel} -c > /tmp/result.txt
 grep -q 'use-jwt-auth' /tmp/result.txt
 cd {child_rel}
@@ -89,7 +90,7 @@ if mementic query stats > /tmp/child.out 2>&1; then
   echo "child query unexpectedly succeeded" >&2
   exit 1
 fi
-grep -qi "no mementic graph" /tmp/child.out
+grep -qi "no mementic rules store" /tmp/child.out
 test ! -e .mementic
 """
 
@@ -112,5 +113,5 @@ test ! -e .mementic
         cwd=tmp_path,
     )
 
-    assert (workspace / ".mementic" / "graph.db").exists()
+    assert (workspace / ".mementic" / "rules" / "use-jwt-auth.md").is_file()
     assert (workspace / "AGENTS.md").exists()

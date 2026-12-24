@@ -53,13 +53,17 @@ Type "mementic init"
 Enter
 Sleep 1500ms
 
-Type `mementic add decision "Idempotency keys" --rationale "Avoid double billing" --entity src/payments.py`
+Type `mementic add "Require idempotency keys on charge endpoints" --why "Avoid double billing" --scope src/payments.py`
 Enter
 Sleep 1500ms
 
-Type `mementic add constraint "Never log raw payment payloads" --entity src/payments.py`
+Type `mementic reject "Log raw payment payloads for debugging" --why "Exposes cardholder PII" --instead "Log redacted transaction IDs" --scope src/payments.py`
 Enter
 Sleep 1500ms
+
+Type "mementic list"
+Enter
+Sleep 2000ms
 
 Type `mementic query "how do payments avoid double billing?"`
 Enter

@@ -1,86 +1,80 @@
-"""Add-decision and add-constraint commands."""
+"""Flat add and reject commands for plain-text rules."""
 
 from __future__ import annotations
-
-import sqlite3
 
 import typer
 
 from mementic.cli import context
-from mementic.cli.views import add_summary
+from mementic.cli.views import rule_add_summary
 from mementic.console import console, text
-from mementic.entries import EntryWriter, MissingDecisionError
-from mementic.refs import AmbiguousRefError
-
-add_app = typer.Typer(help="Add decisions and constraints to the graph")
-
-
-@add_app.command()
-def decision(
-    title: str = typer.Argument(..., help="Short title for the decision"),
-    rationale: str = typer.Option(..., "--rationale", "-r", help="Justification for the decision"),
-    entities: list[str] | None = typer.Option(
-        None, "--entity", "-e", help="Affected file paths (repeatable)"
-    ),
-) -> None:
-    """Record a new architectural decision.
-
-    Auto-resolves against an existing entry with the same slug: a new slug is
-    accepted, near-identical content is skipped as a duplicate, and different
-    content deprecates the existing entry before accepting the new one.
-    """
-    paths = context.resolve_paths()
-    with context.resolve_store(paths) as store:
-        try:
-            result = EntryWriter(store).add_decision(
-                title=title,
-                rationale=rationale,
-                paths=[paths.canonical_entity_path(p) for p in (entities or [])],
-            )
-        except (ValueError, sqlite3.Error, OSError) as exc:
-            typer.echo(f"Error: {exc}", err=True)
-            raise typer.Exit(code=1) from exc
-    console.print(text(add_summary(result.kind, result.entry_id, result.outcome)))
+from mementic.entries import RuleWriter
+from mementic.paths import display_path
+from mementic.store import RuleFormatError
 
 
-@add_app.command()
-def constraint(
-    description: str = typer.Argument(..., help="Constraint description"),
-    entities: list[str] | None = typer.Option(
-        None, "--entity", "-e", help="Bound file or directory paths (repeatable, optional)"
-    ),
-    decision_id: str | None = typer.Option(
+def add(
+    statement: str = typer.Argument(..., help="Architectural rule statement."),
+    why: str = typer.Option(..., "--why", help="Why this rule exists."),
+    scope: list[str] | None = typer.Option(
         None,
-        "--decision-id",
-        "-d",
-        help="Enforcing decision ID (exact slug or unique prefix, min 3 chars)",
+        "--scope",
+        "-e",
+        help="Scoped file or directory path. Repeat to bind multiple paths.",
     ),
     rule_id: str | None = typer.Option(
-        None, "--id", help="Explicit rule ID (auto-generated if omitted)"
+        None,
+        "--id",
+        help="Explicit rule slug. Auto-generated from statement if omitted.",
     ),
 ) -> None:
-    """Record a new constraint.
-
-    Auto-resolves against an existing entry with the same slug: a new slug is
-    accepted, near-identical content is skipped as a duplicate, and different
-    content deprecates the existing entry before accepting the new one.
-    """
+    """Record a new active architectural rule in ``.mementic/rules/<slug>.md``."""
     paths = context.resolve_paths()
     with context.resolve_store(paths) as store:
         try:
-            result = EntryWriter(store).add_constraint(
-                description=description,
-                paths=[paths.canonical_entity_path(p) for p in (entities or [])],
-                enforced_by=decision_id or "",
+            rule, written_path = RuleWriter(store, base_dir=paths.base_dir).add_rule(
+                statement,
+                why=why,
+                scope=scope or (),
                 rule_id=rule_id,
             )
-        except MissingDecisionError as exc:
-            typer.echo(f"Error: {exc}.", err=True)
-            raise typer.Exit(code=1) from exc
-        except AmbiguousRefError as exc:
+        except (ValueError, RuleFormatError, OSError) as exc:
             typer.echo(f"Error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
-        except (ValueError, sqlite3.Error, OSError) as exc:
+    console.print(text(rule_add_summary(rule, display_path(written_path, paths.base_dir))))
+
+
+def reject(
+    proposal: str = typer.Argument(..., help="Rejected proposal or approach."),
+    why: str = typer.Option(..., "--why", help="Why this proposal was rejected."),
+    instead: str = typer.Option(
+        "",
+        "--instead",
+        help="Recommended alternative approach.",
+    ),
+    scope: list[str] | None = typer.Option(
+        None,
+        "--scope",
+        "-e",
+        help="Scoped file or directory path. Repeat to bind multiple paths.",
+    ),
+    rule_id: str | None = typer.Option(
+        None,
+        "--id",
+        help="Explicit rule slug. Auto-generated from proposal if omitted.",
+    ),
+) -> None:
+    """Record a rejected architectural alternative in ``.mementic/rules/<slug>.md``."""
+    paths = context.resolve_paths()
+    with context.resolve_store(paths) as store:
+        try:
+            rule, written_path = RuleWriter(store, base_dir=paths.base_dir).reject_rule(
+                proposal,
+                why=why,
+                instead=instead,
+                scope=scope or (),
+                rule_id=rule_id,
+            )
+        except (ValueError, RuleFormatError, OSError) as exc:
             typer.echo(f"Error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
-    console.print(text(add_summary(result.kind, result.entry_id, result.outcome)))
+    console.print(text(rule_add_summary(rule, display_path(written_path, paths.base_dir))))
