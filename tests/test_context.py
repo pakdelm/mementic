@@ -12,6 +12,7 @@ import mementic.context.builder
 from mementic.context import (
     CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS,
     CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS,
+    CONTEXT_PACK_DEFAULT_MAX_TOKENS,
     DEFAULT_EVOLUTION_MAX_TOKENS,
     FIELD_WEIGHT_DESCRIPTION,
     FIELD_WEIGHT_RATIONALE,
@@ -19,12 +20,18 @@ from mementic.context import (
     ConstraintMatch,
     ContextPackResult,
     DecisionMatch,
+    RuleContextPackResult,
+    RuleContextPackStats,
     SearchResult,
     build_context_pack,
+    build_rule_context_pack,
     document_frequencies,
     format_constraint_line,
     format_evolution,
     format_merged_history,
+    format_rule_file_history,
+    format_rule_line,
+    format_rule_merged_history,
     idf_weights,
     keyword_idf_score,
     rank_and_truncate,
@@ -34,9 +41,10 @@ from mementic.context.builder import (
     _compact_constraint_line,
     _compact_decision_line,
     _format_bound_paths,
+    _rule_liveness_factor,
 )
 from mementic.context.render import _compact_evolution_line
-from mementic.models import Constraint, Decision
+from mementic.models import Constraint, Decision, Rule
 from mementic.paths import ProjectPaths
 from mementic.schema import utc_now
 from mementic.text import (
@@ -2763,3 +2771,178 @@ class TestKeywordHeader:
             keywords=None,
         )
         assert result.text.startswith("## Architectural Context\n")
+
+
+def test_rule_context_pack_ranking_and_budget() -> None:
+    assert CONTEXT_PACK_DEFAULT_MAX_TOKENS == 1000
+
+    existing = {"src/live.py", "src/also_live.py"}
+    checked_paths: list[str] = []
+
+    def path_exists(path: str) -> bool:
+        checked_paths.append(path)
+        return path in existing
+
+    # Graduated stale-scope liveness factor in [0.5, 1.0].
+    assert _rule_liveness_factor([], path_exists) == 1.0
+    assert _rule_liveness_factor(["src/missing.py"], None) == 1.0
+    assert _rule_liveness_factor(["src/live.py"], path_exists) == 1.0
+    assert _rule_liveness_factor(["src/live.py", "src/missing.py"], path_exists) == pytest.approx(
+        0.75
+    )
+    assert _rule_liveness_factor(["src/missing.py"], path_exists) == pytest.approx(0.5)
+
+    # Filler rules ensure positive non-clamped BM25 IDF; r_dead has a shorter doc than
+    # r_half and r_live so raw BM25 (without liveness) ranks r_dead > r_half > r_live.
+    filler = [
+        Rule(
+            id=f"r-filler-{i}",
+            statement=f"Unrelated module convention {i}",
+            why=f"Standard project hygiene {i}.",
+            created_at="2026-01-01",
+        )
+        for i in range(8)
+    ]
+    r_live = Rule(
+        id="r-live",
+        statement="Use argon2id for password hashing across services",
+        why="Resists GPU cracking attacks reliably.",
+        scope=["src/live.py"],
+        created_at="2026-01-01",
+    )
+    r_half = Rule(
+        id="r-half",
+        statement="Use argon2id for password hashing",
+        why="Resists GPU cracking attacks.",
+        scope=["src/live.py", "src/gone.py"],
+        created_at="2026-02-01",
+    )
+    r_dead = Rule(
+        id="r-dead",
+        kind="rejected",
+        statement="Use argon2id hashing",
+        why="Resists cracking.",
+        instead="Delegate hashing to the identity service.",
+        scope=["src/gone.py"],
+        created_at="2026-03-01",
+    )
+
+    # Without liveness, raw BM25 ranks r-dead ahead of r-live.
+    without_liveness = build_rule_context_pack(
+        [*filler, r_dead, r_half, r_live],
+        keywords=["argon2id"],
+        path_exists=None,
+    )
+    assert [rule.id for rule in without_liveness.rules] == ["r-dead", "r-half", "r-live"]
+
+    # With liveness, graduated down-ranking flips the order to live > half > dead
+    # and caches path_exists per unique scope path.
+    checked_paths.clear()
+    result = build_rule_context_pack(
+        [*filler, r_dead, r_half, r_live],
+        keywords=["argon2id"],
+        path_exists=path_exists,
+    )
+    assert isinstance(result, RuleContextPackResult)
+    assert isinstance(result.stats, RuleContextPackStats)
+    assert [rule.id for rule in result.rules] == ["r-live", "r-half", "r-dead"]
+    assert checked_paths.count("src/live.py") == 1
+    assert checked_paths.count("src/gone.py") == 1
+    assert result.stats.matched_rules == 3
+    assert result.stats.shown_rules == 3
+    assert "src/gone.py (missing)" in result.text
+    assert "src/live.py (missing)" not in result.text
+    assert "REJECTED: Use argon2id hashing" in result.text
+    assert "Why: Resists cracking." in result.text
+    assert "Instead: Delegate hashing to the identity service." in result.text
+
+    # Tight token budget truncates lower-ranked rules and records honest accounting.
+    line_live = format_rule_line(r_live, path_exists=path_exists)
+    tight_budget = estimate_tokens(line_live)
+    tight_result = build_rule_context_pack(
+        [*filler, r_dead, r_half, r_live],
+        max_tokens=tight_budget,
+        keywords=["argon2id"],
+        path_exists=path_exists,
+    )
+    assert [rule.id for rule in tight_result.rules] == ["r-live"]
+    assert tight_result.stats.matched_rules == 3
+    assert tight_result.stats.shown_rules == 1
+    assert "+2 more below threshold" in tight_result.text
+
+    # No-keywords path applies baseline score * liveness and default 1000-token budget.
+    no_kw_result = build_rule_context_pack(
+        [r_dead, r_half, r_live],
+        path_exists=path_exists,
+    )
+    assert [rule.id for rule in no_kw_result.rules] == ["r-live", "r-half", "r-dead"]
+    assert no_kw_result.text.startswith("## Architectural Context\n")
+
+    # File history: empty input, recency/ID ordering, REJECTED/Why/Instead/(missing), truncation.
+    empty_file_hist = format_rule_file_history("src/empty.py", [])
+    assert (
+        empty_file_hist
+        == "## Rules for src/empty.py\nNo architectural rules found for src/empty.py."
+    )
+
+    r_tie_b = Rule(id="r-b", statement="Tie rule B", created_at="2026-02-01")
+    r_tie_a = Rule(id="r-a", statement="Tie rule A", created_at="2026-02-01")
+    file_hist = format_rule_file_history(
+        "src/gone.py",
+        [r_tie_b, r_half, r_dead, r_tie_a],
+        path_exists=path_exists,
+    )
+    assert "REJECTED: Use argon2id hashing" in file_hist
+    assert "Why: Resists cracking." in file_hist
+    assert "Instead: Delegate hashing to the identity service." in file_hist
+    assert "src/gone.py (missing)" in file_hist
+    assert file_hist.index("#r-dead") < file_hist.index("#r-a") < file_hist.index("#r-b")
+
+    trunc_file_hist = format_rule_file_history(
+        "src/gone.py",
+        [r_dead, r_half],
+        path_exists=path_exists,
+        max_tokens=estimate_tokens(format_rule_line(r_dead, path_exists=path_exists)),
+    )
+    assert "... and 1 more rules omitted (token budget)." in trunc_file_hist
+
+    # Merged history: matched-path count desc, recency/ID tie-break, unmatched paths, truncation.
+    merged_hist = format_rule_merged_history(
+        ["src/live.py", "src/also_live.py", "src/other.py"],
+        [
+            (r_dead, ["src/live.py"]),
+            (r_live, ["src/live.py", "src/also_live.py"]),
+            (r_tie_b, ["src/live.py"]),
+            (r_tie_a, ["src/live.py"]),
+        ],
+        unmatched_paths=["src/other.py"],
+        path_exists=path_exists,
+    )
+    assert "## Files queried (3)" in merged_hist
+    assert "REJECTED: Use argon2id hashing" in merged_hist
+    assert (
+        merged_hist.index("#r-live")
+        < merged_hist.index("#r-dead")
+        < merged_hist.index("#r-a")
+        < merged_hist.index("#r-b")
+    )
+    assert "### Unmatched paths" in merged_hist
+    assert "- src/other.py" in merged_hist
+
+    first_merged_line = (
+        f"{format_rule_line(r_live, path_exists=path_exists)} "
+        "(matched: src/live.py, src/also_live.py)"
+    )
+    trunc_merged = format_rule_merged_history(
+        ["src/live.py", "src/also_live.py"],
+        [(r_live, ["src/live.py", "src/also_live.py"]), (r_dead, ["src/live.py"])],
+        path_exists=path_exists,
+        max_tokens=estimate_tokens(first_merged_line),
+    )
+    assert "... and 1 more rules omitted (token budget)." in trunc_merged
+
+    empty_merged = format_rule_merged_history(
+        ["src/other.py"], [], unmatched_paths=["src/other.py"]
+    )
+    assert "### Rules" not in empty_merged
+    assert "### Unmatched paths" in empty_merged

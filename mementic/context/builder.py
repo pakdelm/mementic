@@ -12,18 +12,22 @@ from mementic.context.ranking import (
     rank_and_truncate,
     truncate_ranked,
 )
-from mementic.context.search import _SCORE_TIE_DECIMALS, search_entries
-from mementic.models import Constraint, Decision
-from mementic.text import MAX_ENTITY_LIST_CHARS, truncate_entity_list
+from mementic.context.render import (
+    PathExists,
+    _format_bound_paths,
+    format_rule_line,
+)
+from mementic.context.search import _SCORE_TIE_DECIMALS, search_entries, search_rules
+from mementic.models import Constraint, Decision, Rule
+from mementic.text import estimate_tokens
 
-PathExists = Callable[[str], bool]
 EntryT = TypeVar("EntryT", Constraint, Decision)
 
 CONTEXT_PACK_DEFAULT_MAX_CONSTRAINT_TOKENS: int = 500
 CONTEXT_PACK_DEFAULT_MAX_DECISION_TOKENS: int = 500
+CONTEXT_PACK_DEFAULT_MAX_TOKENS: int = 1000
 MISSING_PATHS_RANK_FLOOR: float = 0.5
 
-_MISSING_SUFFIX: str = " (missing)"
 _TRUNCATION_HINT: str = "refine keywords"
 _ALL_STOP_WORDS_HINT: str = (
     "_No searchable terms left after removing common stop words. Try specific topic keywords._"
@@ -55,6 +59,14 @@ def _constraint_liveness_factor(paths: Sequence[str], path_exists: PathExists | 
     return MISSING_PATHS_RANK_FLOOR
 
 
+def _rule_liveness_factor(scope: Sequence[str], path_exists: PathExists | None) -> float:
+    """Return a graduated scope-liveness multiplier in ``[MISSING_PATHS_RANK_FLOOR, 1.0]``."""
+    if path_exists is None or not scope:
+        return 1.0
+    present = sum(1 for path in scope if path_exists(path))
+    return MISSING_PATHS_RANK_FLOOR + (1.0 - MISSING_PATHS_RANK_FLOOR) * (present / len(scope))
+
+
 def _rerank_by_path_liveness(
     ranked: Sequence[tuple[EntryT, float]],
     *,
@@ -71,41 +83,57 @@ def _rerank_by_path_liveness(
     return reranked
 
 
-def _select_visible_paths(paths: list[str], max_chars: int) -> tuple[list[str], bool]:
-    """Select the prefix of ``paths`` fitting within ``max_chars`` when joined."""
-    visible: list[str] = []
-    used = 0
-    for index, path in enumerate(paths):
-        added = len(path) if index == 0 else len(path) + 2
-        if used + added > max_chars:
-            return visible, True
-        visible.append(path)
-        used += added
-    return visible, False
+def _rerank_rules_by_liveness(
+    ranked: Sequence[tuple[Rule, float]],
+    *,
+    path_exists: PathExists | None,
+) -> list[tuple[Rule, float]]:
+    """Scale rule scores by graduated scope liveness and sort deterministically."""
+    reranked = [
+        (rule, score * _rule_liveness_factor(rule.scope, path_exists)) for rule, score in ranked
+    ]
+    reranked.sort(key=lambda pair: pair[0].id)
+    reranked.sort(key=lambda pair: pair[0].created_at, reverse=True)
+    reranked.sort(key=lambda pair: pair[0].archived)
+    reranked.sort(key=lambda pair: round(pair[1], _SCORE_TIE_DECIMALS), reverse=True)
+    return reranked
 
 
-def _annotate_path(path: str, path_exists: PathExists) -> str:
-    """Append the missing marker to ``path`` when ``path_exists(path)`` is false."""
-    return f"{path}{_MISSING_SUFFIX}" if not path_exists(path) else path
+def _cached_path_exists(path_exists: PathExists | None) -> PathExists | None:
+    """Wrap ``path_exists`` in a per-call cache to avoid repeated filesystem stats."""
+    if path_exists is None:
+        return None
+    cache: dict[str, bool] = {}
+
+    def cached(path: str) -> bool:
+        result = cache.get(path)
+        if result is None:
+            result = path_exists(path)
+            cache[path] = result
+        return result
+
+    return cached
 
 
-def _format_bound_paths(
-    paths: list[str],
+def _truncate_ranked_rules(
+    ranked: Sequence[tuple[Rule, float]],
+    max_tokens: int,
     *,
     path_exists: PathExists | None = None,
-    max_chars: int = MAX_ENTITY_LIST_CHARS,
-) -> str:
-    """Select visible paths up to ``max_chars`` first, then mark absent ones."""
-    if not paths:
-        return ""
-    if path_exists is None:
-        return truncate_entity_list(paths, max_chars=max_chars)
-    visible, truncated = _select_visible_paths(paths, max_chars)
-    if not visible:
-        prefix = f"{paths[0][:max_chars]}..."
-        return f"{prefix}{_MISSING_SUFFIX}" if not path_exists(paths[0]) else prefix
-    rendered = ", ".join(_annotate_path(path, path_exists) for path in visible)
-    return f"{rendered}..." if truncated else rendered
+) -> tuple[list[Rule], list[str]]:
+    """Select ranked rules under a token budget with backfill, returning rules and lines."""
+    selected: list[Rule] = []
+    rendered_lines: list[str] = []
+    tokens_used = 0
+    for rule, _score in ranked:
+        line = format_rule_line(rule, path_exists=path_exists)
+        line_tokens = estimate_tokens(line)
+        if tokens_used + line_tokens > max_tokens:
+            continue
+        selected.append(rule)
+        rendered_lines.append(line)
+        tokens_used += line_tokens
+    return selected, rendered_lines
 
 
 def _compact_constraint_line(
@@ -172,6 +200,25 @@ class ContextPackResult:
     stats: ContextPackStats
     constraints: list[Constraint] = field(default_factory=list)
     decisions: list[Decision] = field(default_factory=list)
+    normalized_terms: list[str] = field(default_factory=list)
+    all_stop_words: bool = False
+
+
+@dataclass(kw_only=True)
+class RuleContextPackStats:
+    """Shown-vs-matched accounting for one rendered rule context pack."""
+
+    matched_rules: int = 0
+    shown_rules: int = 0
+
+
+@dataclass(kw_only=True)
+class RuleContextPackResult:
+    """Rendered rule context pack text plus its accounting and selected rules."""
+
+    text: str
+    stats: RuleContextPackStats
+    rules: list[Rule] = field(default_factory=list)
     normalized_terms: list[str] = field(default_factory=list)
     all_stop_words: bool = False
 
@@ -354,4 +401,88 @@ def build_context_pack(
         max_constraint_tokens,
         max_decision_tokens,
         path_exists=exists,
+    )
+
+
+def build_rule_context_pack(
+    rules: Sequence[Rule],
+    *,
+    max_tokens: int = CONTEXT_PACK_DEFAULT_MAX_TOKENS,
+    keywords: Sequence[str] | None = None,
+    path_exists: PathExists | None = None,
+    base_dir: str | Path | None = None,
+) -> RuleContextPackResult:
+    """Build a unified rule context pack with graduated scope-liveness ranking.
+
+    Args:
+        rules: Candidate rules to rank and render.
+        max_tokens: Unified token budget for rendered rule lines.
+        keywords: Optional query keywords routed through transient FTS5 BM25.
+        path_exists: Optional predicate marking missing scope paths with `` (missing)``.
+        base_dir: Optional base directory used to construct a ``path_exists`` predicate.
+
+    Returns:
+        A ``RuleContextPackResult`` with rendered Markdown, selected rules, and stats.
+    """
+    raw_exists = (
+        path_exists
+        if path_exists is not None
+        else (_path_checker(base_dir) if base_dir is not None else None)
+    )
+    exists = _cached_path_exists(raw_exists)
+
+    if keywords:
+        search_result = search_rules(rules, keywords)
+        normalized_terms = search_result.normalized_terms
+
+        if search_result.all_stop_words:
+            return RuleContextPackResult(
+                text=_ALL_STOP_WORDS_HINT,
+                stats=RuleContextPackStats(),
+                rules=[],
+                normalized_terms=normalized_terms,
+                all_stop_words=True,
+            )
+
+        ranked = _rerank_rules_by_liveness(
+            [(match.entry, match.score) for match in search_result.rules],
+            path_exists=exists,
+        )
+        selected, rendered_lines = _truncate_ranked_rules(ranked, max_tokens, path_exists=exists)
+        stats = RuleContextPackStats(matched_rules=len(ranked), shown_rules=len(selected))
+        lines = _render_keyword_section(
+            "### Rules",
+            len(rules),
+            stats.matched_rules,
+            rendered_lines,
+            "rules",
+        )
+        return RuleContextPackResult(
+            text="\n".join(lines),
+            stats=stats,
+            rules=selected,
+            normalized_terms=normalized_terms,
+            all_stop_words=False,
+        )
+
+    ranked = _rerank_rules_by_liveness([(rule, 1.0) for rule in rules], path_exists=exists)
+    selected, rendered_lines = _truncate_ranked_rules(ranked, max_tokens, path_exists=exists)
+    stats = RuleContextPackStats(matched_rules=len(ranked), shown_rules=len(selected))
+
+    lines = ["## Architectural Context", "", "### Rules"]
+    if not selected:
+        if not rules:
+            lines.append("_None_")
+        else:
+            lines.append(f"_... and {len(rules)} rules omitted (token budget)._")
+    else:
+        lines.extend(rendered_lines)
+        if len(selected) < len(rules):
+            omitted = len(rules) - len(selected)
+            lines.append(f"... and {omitted} more rules omitted (token budget).")
+
+    return RuleContextPackResult(
+        text="\n".join(lines),
+        stats=stats,
+        rules=selected,
     )
