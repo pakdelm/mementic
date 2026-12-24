@@ -793,3 +793,33 @@ def test_check_help_drops_bound_to_files_changed(
     output = _text(_ok("check", "--help"))
 
     assert "bound to the files changed" not in output
+
+
+def test_check_scans_rules_directory_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``mementic check`` reads active rules once rather than scanning disk twice."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
+    _add_rule("All modules must avoid bare print", rule_id="no-bare-print")
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    calls = 0
+    real_list_rules = RuleStore.list_rules
+
+    def _counting_list_rules(
+        self: RuleStore,
+        *,
+        archived: bool = False,
+        kind: str | None = None,
+    ) -> list[Rule]:
+        nonlocal calls
+        calls += 1
+        return real_list_rules(self, archived=archived, kind=kind)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(RuleStore, "list_rules", _counting_list_rules)
+
+    output = _text(_ok("check"))
+
+    assert calls == 1
+    assert "validate-tokens" in output
+    assert "no-bare-print" in output

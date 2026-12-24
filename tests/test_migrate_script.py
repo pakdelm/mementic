@@ -329,3 +329,30 @@ def test_migrate_graph_db_cli_runs_standalone(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "8 active" in result.stdout
     assert "2 archived" in result.stdout
+
+
+def test_migrate_graph_db_preflights_empty_statement_before_writing(
+    tmp_path: Path,
+    migrate_mod: ModuleType,
+) -> None:
+    """An invalid empty statement on a later row fails preflight without partial writes."""
+    db_path = tmp_path / "invalid.db"
+    out_dir = tmp_path / ".mementic"
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.executescript(LEGACY_V5_DDL)
+        conn.executemany(
+            "INSERT INTO decisions (id, title, rationale, created_at) VALUES (?, ?, ?, ?)",
+            [
+                ("valid-first", "Valid rule statement", "Good reason", "2026-10-01T10:00:00+00:00"),
+                ("blank-second", "   ", "Empty statement", "2026-10-02T10:00:00+00:00"),
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    with pytest.raises(ValueError, match="statement cannot be empty"):
+        migrate_mod.migrate_graph_db(db_path, out_dir)
+
+    assert not out_dir.exists()

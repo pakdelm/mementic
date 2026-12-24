@@ -514,3 +514,63 @@ def test_no_legacy_graph_db_code_in_package() -> None:
                 f"Unexpected sqlite3 import in {rel}; only transient :memory: FTS5 in "
                 "mementic/context/search.py is permitted"
             )
+
+
+def test_write_rule_respects_umask_and_preserves_existing_mode(tmp_path: Path) -> None:
+    """Newly written rule files follow process umask (not 0600) and preserve existing modes."""
+    import os
+    import stat
+
+    r_dir = rules_dir(tmp_path)
+    a_dir = archive_dir(tmp_path)
+    store = RuleStore(r_dir, a_dir)
+    rule = Rule(
+        id="umask-check",
+        statement="Keep file permissions readable under default umask.",
+        why="Avoids 0600 files in shared workspaces and containers.",
+        created_at="2026-12-24",
+    )
+    written = store.write_rule(rule)
+    assert written.is_file()
+
+    if os.name == "posix":
+        current_umask = os.umask(0)
+        os.umask(current_umask)
+        expected_mode = 0o666 & ~current_umask
+        assert stat.S_IMODE(written.stat().st_mode) == expected_mode
+
+        os.chmod(written, 0o640)
+        store.write_rule(rule, overwrite=True)
+        assert stat.S_IMODE(written.stat().st_mode) == 0o640
+
+
+def test_has_archived_slug_ignores_unrelated_numeric_suffix(tmp_path: Path) -> None:
+    """has_archived_slug matches date-disambiguated variants without blocking unrelated slugs."""
+    r_dir = rules_dir(tmp_path)
+    a_dir = archive_dir(tmp_path)
+    store = RuleStore(r_dir, a_dir)
+
+    store.write_rule(
+        Rule(
+            id="oauth-2",
+            statement="Legacy OAuth 2 rule.",
+            why="Retired.",
+            created_at="2026-01-01",
+            archived=True,
+            deprecated_at="2026-06-01",
+        )
+    )
+    assert store.has_archived_slug("oauth-2") is True
+    assert store.has_archived_slug("oauth") is False
+
+    store.write_rule(
+        Rule(
+            id="oauth-2026-12-24",
+            statement="Date-disambiguated archived OAuth rule.",
+            why="Retired.",
+            created_at="2026-01-01",
+            archived=True,
+            deprecated_at="2026-12-24",
+        )
+    )
+    assert store.has_archived_slug("oauth") is True

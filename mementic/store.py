@@ -403,14 +403,30 @@ def _format_rule_markdown(rule: Rule) -> str:
     return f"---\n{frontmatter}\n---\n{body}\n"
 
 
+def _current_umask() -> int:
+    """Return the process umask without permanently changing it."""
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
 def _atomic_write_text(path: Path, content: str) -> None:
-    """Atomically write UTF-8 text to ``path`` via a temp file in the same dir."""
+    """Atomically write UTF-8 text to ``path`` via a temp file in the same dir.
+
+    Preserves the mode of an existing target file, or applies the process umask
+    for newly created files so rules are not locked to ``0600`` on POSIX.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(content)
+        try:
+            mode = path.stat().st_mode
+        except FileNotFoundError:
+            mode = 0o666 & ~_current_umask()
+        os.chmod(tmp_path, mode)
         os.replace(tmp_path, path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
@@ -521,9 +537,8 @@ class RuleStore:
     def has_archived_slug(self, slug: str) -> bool:
         """Return ``True`` if ``slug`` or a disambiguated archive variant exists.
 
-        Matches ``<slug>.md`` as well as collision-disambiguated filenames
-        ``<slug>-YYYY-MM-DD.md``, ``<slug>-YYYY-MM-DD-N.md``, and
-        ``<slug>-N.md``.
+        Matches ``<slug>.md`` as well as date-disambiguated collision filenames
+        ``<slug>-YYYY-MM-DD.md`` and ``<slug>-YYYY-MM-DD-N.md``.
 
         Args:
             slug: Rule slug to check.
@@ -535,7 +550,7 @@ class RuleStore:
             return False
         if (self._archive_dir / f"{slug}.md").is_file():
             return True
-        variant_re = re.compile(rf"^{re.escape(slug)}-(?:\d{{4}}-\d{{2}}-\d{{2}}(?:-\d+)?|\d+)$")
+        variant_re = re.compile(rf"^{re.escape(slug)}-\d{{4}}-\d{{2}}-\d{{2}}(?:-\d+)?$")
         return any(
             entry.is_file() and variant_re.match(entry.stem) is not None
             for entry in self._archive_dir.glob(f"{slug}-*.md")
@@ -649,11 +664,15 @@ class RuleStore:
     def get_rules_for_paths(
         self,
         paths: Sequence[str],
+        *,
+        rules: Sequence[Rule] | None = None,
     ) -> tuple[list[tuple[Rule, list[str]]], list[str]]:
         """Return active rules matching any of ``paths`` and any unmatched paths.
 
         Args:
             paths: Sequence of query paths. Duplicates collapse in input order.
+            rules: Optional preloaded active rules to match against instead of
+                re-scanning ``rules_dir``.
 
         Returns:
             ``(matched, unmatched)`` where ``matched`` is a list of
@@ -672,7 +691,8 @@ class RuleStore:
 
         matched_pairs: list[tuple[Rule, list[str]]] = []
         all_matched_queries: set[str] = set()
-        for rule in self.list_rules(archived=False):
+        candidate_rules = self.list_rules(archived=False) if rules is None else rules
+        for rule in candidate_rules:
             hit_queries: set[str] = set()
             for scope_path in rule.scope:
                 if scope_path in queries_by_binding:

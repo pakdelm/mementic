@@ -173,8 +173,14 @@ def check(
         if changes:
             query_paths, labels = _change_labels(paths, changes)
             try:
-                bound_matches, _unmatched = store.get_rules_for_paths(query_paths)
-                pathless = _sort_pathless_newest_first(store.get_pathless_rules())
+                active_rules = store.list_rules(archived=False)
+                bound_matches, _unmatched = store.get_rules_for_paths(
+                    query_paths,
+                    rules=active_rules,
+                )
+                pathless = _sort_pathless_newest_first(
+                    [rule for rule in active_rules if not rule.scope]
+                )
             except (RuleFormatError, OSError) as exc:
                 typer.echo(f"Error: {exc}", err=True)
                 raise typer.Exit(code=1) from exc

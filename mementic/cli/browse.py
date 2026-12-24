@@ -187,7 +187,8 @@ def list_rules(
         rules.sort(key=lambda rule: rule.id)
         rules.sort(key=lambda rule: rule.deprecated_at or "", reverse=True)
     else:
-        rules.reverse()
+        rules.sort(key=lambda rule: rule.id)
+        rules.sort(key=lambda rule: rule.created_at, reverse=True)
     page = slice_page(rules, n=n, offset=offset)
     if compact:
         _render_list_compact(page, archived=archived)

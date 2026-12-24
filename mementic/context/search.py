@@ -230,10 +230,10 @@ def search_rules(
                 """,
                 rows_to_insert,
             )
-            raw_rows: list[tuple[str, float, str | None]] = conn.execute(
+            raw_rows: list[tuple[int, float, str | None]] = conn.execute(
                 f"""
                 SELECT
-                    rule_id,
+                    rowid,
                     -bm25(rules_fts, ?, ?, ?, ?, ?) AS score,
                     snippet(rules_fts, -1, '', '', '...', {_SNIPPET_MAX_TOKENS}) AS snippet
                 FROM rules_fts
@@ -266,15 +266,15 @@ def search_rules(
         )
 
     min_score = max(row[1] for row in positive_rows) * relative_cutoff
-    rule_by_id = {rule.id: rule for rule in rules}
     matched_rules: list[RuleMatch] = []
 
-    for rule_id, score, snippet in positive_rows:
+    for rowid, score, snippet in positive_rows:
         if score < min_score:
             continue
-        rule = rule_by_id.get(rule_id)
-        if rule is not None:
-            matched_rules.append(RuleMatch(entry=rule, score=score, snippet=snippet or ""))
+        if 1 <= rowid <= len(rules):
+            matched_rules.append(
+                RuleMatch(entry=rules[rowid - 1], score=score, snippet=snippet or "")
+            )
 
     _sort_rule_matches(matched_rules)
     return RuleSearchResult(

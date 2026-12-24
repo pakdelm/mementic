@@ -296,8 +296,12 @@ def migrate_graph_db(
                 )
                 constraints_count += 1
 
-    if not overwrite:
-        for rule in rules_to_write:
+    for rule in rules_to_write:
+        if not rule.id.strip():
+            raise ValueError("Migrated rule ID cannot be empty")
+        if not rule.statement.strip():
+            raise ValueError(f"Rule '{rule.id}' statement cannot be empty")
+        if not overwrite:
             target = _target_path(out_dir, rule)
             if target.exists():
                 raise ValueError(f"Rule '{rule.id}' already exists at {target}")

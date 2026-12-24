@@ -375,3 +375,29 @@ def test_browse_help_documents_flags() -> None:
 
     assert _ok("list", "--limit", "1", "-o", "0", "-c").exit_code == 0
     assert _ok("history", "--limit", "1", "-o", "0", "-c").exit_code == 0
+
+
+def test_list_orders_same_day_active_rules_by_id_ascending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Active rules created on the same day sort newest-first with ascending ID tie-break."""
+    store = _init_project(tmp_path, monkeypatch)
+    for rid, created in (
+        ("oldest-rule", "2026-12-20"),
+        ("z-same-day", "2026-12-24"),
+        ("a-same-day", "2026-12-24"),
+        ("m-same-day", "2026-12-24"),
+    ):
+        store.write_rule(
+            Rule(
+                id=rid,
+                kind="rule",
+                statement=f"Statement for {rid}",
+                why="Why",
+                created_at=created,
+            )
+        )
+
+    compact_rows = _text(_ok("list", "-c")).strip().splitlines()
+    ids = [row.split("\t")[1] for row in compact_rows]
+    assert ids == ["a-same-day", "m-same-day", "z-same-day", "oldest-rule"]

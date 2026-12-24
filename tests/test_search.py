@@ -146,3 +146,28 @@ def test_in_memory_fts5_ranks_markdown_rules(
     monkeypatch.setattr("mementic.context.search.sqlite3.connect", lambda _dsn: _LockedConn())
     with pytest.raises(sqlite3.OperationalError, match="database is locked"):
         search_rules([stmt_rule], ["cache"])
+
+
+def test_search_rules_preserves_active_and_archived_with_same_id() -> None:
+    """When active and archived rules share an id, rowid lookup preserves both distinct rules."""
+    active_rule = Rule(
+        id="jwt-policy",
+        statement="Validate JWT tokens with strict audience checks.",
+        why="Prevents cross-service token replay.",
+        created_at="2026-12-24",
+        archived=False,
+    )
+    archived_rule = Rule(
+        id="jwt-policy",
+        statement="Validate JWT tokens using legacy HS256 secret.",
+        why="Old policy before key rotation.",
+        created_at="2026-01-01",
+        archived=True,
+        deprecated_at="2026-06-01",
+    )
+
+    result = search_rules([active_rule, archived_rule], ["jwt", "tokens"], relative_cutoff=0.0)
+    assert len(result.rules) == 2
+    assert [match.entry.archived for match in result.rules] == [False, True]
+    assert result.rules[0].entry is active_rule
+    assert result.rules[1].entry is archived_rule
