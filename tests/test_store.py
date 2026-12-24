@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import subprocess
+import sys
 import warnings
 from collections.abc import Generator
 from pathlib import Path
@@ -1889,3 +1892,24 @@ def test_archive_rule_rejects_malformed_file_without_mutating_disk(
     assert str(active_path) in str(exc_info.value)
     assert active_path.read_bytes() == raw_bytes
     assert not a_dir.exists()
+
+
+def test_benchmark_script_runs_and_reports_timings() -> None:
+    """scripts/bench_rules_store.py measures 40/200/500 rules and documents the >50ms cutoff."""
+    script_path = Path(__file__).resolve().parent.parent / "scripts" / "bench_rules_store.py"
+    result = subprocess.run(
+        [sys.executable, str(script_path), "--iterations", "1"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    stdout = result.stdout
+    for count in (40, 200, 500):
+        assert re.search(
+            rf"^\s*{count}\s+\d+\.\d+\s+\d+\.\d+\s+\d+\.\d+\s+\d+$",
+            stdout,
+            re.MULTILINE,
+        ), f"Missing timing row for {count} rules in:\n{stdout}"
+    assert "50ms" in stdout or "50.0ms" in stdout
+    assert "200 rules" in stdout
