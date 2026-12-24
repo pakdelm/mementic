@@ -6,7 +6,7 @@ scope:
 - mementic/cli
 - mementic/entries.py
 ---
-CLI command modules are thin adapters (parse args, call EntryWriter or MementicStore, render one view); domain writes and atomic/pre-validated auto-resolve live in mementic/entries.py.
+CLI command modules are thin adapters (parse args, call RuleWriter or RuleStore, render one view); domain writes and atomic/pre-validated ref resolution live in mementic/entries.py.
 
 ## Why
-Keep Mementic zero-LLM, zero-API-key, zero-cloud, and deterministic by storing decisions, constraints, paths, and deprecations in raw sqlite3 (schema v5) with derived liveness (no status column).
+Keep CLI handlers thin and testable by isolating write validation, slug allocation, and atomic archive moves in mementic/entries.py and mementic/store.py.

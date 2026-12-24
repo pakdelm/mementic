@@ -6,4 +6,4 @@ created_at: "2026-12-23"
 Never carry backward-compatible schema migration or fallback code in the source tree; schema changes use a standalone one-shot conversion script.
 
 ## Why
-Keep Mementic zero-LLM, zero-API-key, zero-cloud, and deterministic by storing decisions, constraints, paths, and deprecations in raw sqlite3 (schema v5) with derived liveness (no status column).
+Keep the runtime codebase lean and deterministic by handling breaking storage format changes with a standalone one-shot migration script rather than dual-mode fallback code.
