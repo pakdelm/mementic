@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.6.0] - 2026-12-24
 
 - **Breaking change:** Replaced the SQLite `.mementic/graph.db` store and `Decision`/`Constraint` model with Git-tracked plain-text Markdown files under `.mementic/rules/` and `.mementic/archive/` using a unified `Rule` (`rule` / `rejected`) model (migrate existing stores with `scripts/migrate_graph_db.py`).
+- **Rule file format contract (`mementic: "0.1"`):** Introduced the versioned Markdown + YAML frontmatter schema (`mementic: "0.1"`, `kind`, `created_at`, optional `scope`/`check`, and archive-only `deprecated_at`/`deprecated_reason`) with plain-text statement, `## Why`, and optional `## Instead` sections; unsupported versions fail loudly with an upgrade prompt.
 - Merge pull request #42 from pakdelm/spec/71-git-native-plain-text-rules-store
 
 ## [0.5.10] - 2026-12-23
