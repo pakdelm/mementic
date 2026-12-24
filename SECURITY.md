@@ -16,12 +16,11 @@ You can expect:
 
 ## Supported Versions
 
-`0.5.x` is the first public release line. Only the latest release line receives
-security updates.
+Only the latest release line receives security updates.
 
 | Version | Supported |
 | ------- | --------- |
-| 0.5.x   | yes       |
+| 0.6.x   | yes       |
 | older   | no        |
 
 ## Security Model
