@@ -130,6 +130,12 @@ def _store(repo: Path) -> RuleStore:
     return RuleStore(repo / ".mementic" / "rules", repo / ".mementic" / "archive")
 
 
+def _track_rules(repo: Path) -> None:
+    """Commit seeded ``.mementic/`` files so they do not appear as untracked changes."""
+    _git(repo, "add", ".mementic")
+    _git(repo, "commit", "-q", "-m", "track rules")
+
+
 def test_check_lists_rule_for_working_tree_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -137,6 +143,7 @@ def test_check_lists_rule_for_working_tree_change(
     repo = _repo(tmp_path, monkeypatch)
     _commit(repo, "src/auth.py", "x = 1\n")
     _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     output = _text(_ok("check"))
@@ -153,6 +160,7 @@ def test_check_lists_rule_for_staged_change(
     repo = _repo(tmp_path, monkeypatch)
     _commit(repo, "src/auth.py", "x = 1\n")
     _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
     _git(repo, "add", "src/auth.py")
 
@@ -279,6 +287,7 @@ def test_check_shows_each_rule_once_across_files(
     _commit(repo, "src/a.py", "x = 1\n")
     _commit(repo, "src/b.py", "x = 1\n")
     _add_rule("Source modules stay importable", "src", rule_id="modules-importable")
+    _track_rules(repo)
     (repo / "src" / "a.py").write_text("x = 2\n", encoding="utf-8")
     (repo / "src" / "b.py").write_text("x = 2\n", encoding="utf-8")
 
@@ -297,6 +306,7 @@ def test_check_without_matching_rules_exits_zero(
     repo = _repo(tmp_path, monkeypatch)
     _commit(repo, "src/auth.py", "x = 1\n")
     _add_rule("Docs must stay current", "docs/readme.md", rule_id="docs-current")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     result = _run("check")
@@ -311,10 +321,11 @@ def test_check_without_matching_rules_exits_zero(
 def test_check_with_no_changed_files_reports_and_exits_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A clean work tree with an untracked file lists nothing and exits 0."""
+    """A clean work tree with only a gitignored file lists nothing and exits 0."""
     repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, ".gitignore", "*.ignored\n")
     (repo / "src").mkdir()
-    (repo / "src" / "untracked.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "src" / "local.ignored").write_text("x = 1\n", encoding="utf-8")
 
     result = _run("check")
 
@@ -327,14 +338,16 @@ def test_check_with_no_changed_files_reports_and_exits_zero(
 def test_check_without_commits_reports_unreadable_diff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A repository with no commits cannot produce a diff and exits 1."""
+    """A repository with no commits succeeds with default diff and fails cleanly with --base."""
     _git_repo(tmp_path, monkeypatch)
     _ok("init")
 
-    result = _run("check")
+    default_res = _run("check")
+    assert default_res.exit_code == 0, _text(default_res)
 
-    assert result.exit_code == 1
-    assert "Error: " in _text(result)
+    base_res = _run("check", "--base", "main")
+    assert base_res.exit_code == 1
+    assert "Error: " in _text(base_res)
 
 
 def test_check_output_states_it_does_not_verify(
@@ -358,6 +371,7 @@ def test_check_renders_changed_files_at_narrow_width(
     repo = _repo(tmp_path, monkeypatch)
     _commit(repo, "src/auth.py", "x = 1\n")
     _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
     monkeypatch.setattr("mementic.console.console._width", 72)
 
@@ -454,6 +468,7 @@ def test_check_base_lists_rules_for_committed_change(
     """--base finds a rule when the change is committed on the branch."""
     repo = _repo(tmp_path, monkeypatch)
     _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
+    _track_rules(repo)
     _git(repo, "checkout", "-q", "-b", "feature")
     _commit(repo, "src/auth.py", "x = 1\n")
 
@@ -487,6 +502,7 @@ def test_check_base_with_no_matches_exits_zero(
     """--base with no matching rule reports the listing and exits 0."""
     repo = _repo(tmp_path, monkeypatch)
     _add_rule("Docs must stay current", "docs/readme.md", rule_id="docs-current")
+    _track_rules(repo)
     _git(repo, "checkout", "-q", "-b", "feature")
     _commit(repo, "src/auth.py", "x = 1\n")
 
@@ -566,11 +582,13 @@ def test_check_outside_git_work_tree_reports_and_exits_nonzero(
 def test_check_with_no_changed_files_lists_no_pathless_rules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Clean work tree with only an untracked file keeps early return and hides pathless rules."""
+    """Clean work tree with only a gitignored file keeps early return and hides pathless rules."""
     repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, ".gitignore", "*.ignored\n")
     _add_rule("Global coding standard applies everywhere", rule_id="global-standard")
+    _track_rules(repo)
     (repo / "src").mkdir()
-    (repo / "src" / "untracked.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "src" / "local.ignored").write_text("x = 1\n", encoding="utf-8")
 
     result = _run("check")
 
@@ -589,6 +607,7 @@ def test_check_lists_pathless_after_path_bound_rows(
     _commit(repo, "src/auth.py", "x = 1\n")
     _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
     _add_rule("All modules must avoid bare print", rule_id="no-bare-print")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     output = _text(_ok("check"))
@@ -615,6 +634,7 @@ def test_check_lists_pathless_when_no_bound_rules_match(
     _commit(repo, "src/auth.py", "x = 1\n")
     _add_rule("Docs must stay current", "docs/readme.md", rule_id="docs-current")
     _add_rule("All modules must avoid bare print", rule_id="no-bare-print")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     result = _run("check")
@@ -664,6 +684,7 @@ def test_check_excludes_archived_pathless_rules(
     _add_rule("Live global rule", rule_id="live-global")
     _add_rule("Retired global rule", rule_id="retired-global")
     _ok("deprecate", "retired-global", "--reason", "No longer needed")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     output = _text(_ok("check"))
@@ -692,6 +713,7 @@ def test_check_caps_pathless_rules_at_global_limit_with_overflow_note(
                 created_at=f"2026-01-{index:02d}",
             )
         )
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     output = _text(_ok("check"))
@@ -728,6 +750,7 @@ def test_check_at_exact_global_limit_shows_no_overflow_note(
                 created_at=f"2026-01-{index:02d}",
             )
         )
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     output = _text(_ok("check"))
@@ -755,6 +778,7 @@ def test_check_singular_overflow_note_when_one_pathless_rule_omitted(
                 created_at=f"2026-01-{index:02d}",
             )
         )
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     output = _text(_ok("check"))
@@ -772,6 +796,7 @@ def test_check_base_lists_pathless_rules_for_committed_branch_diff(
     repo = _repo(tmp_path, monkeypatch)
     _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
     _add_rule("All modules must avoid bare print", rule_id="no-bare-print")
+    _track_rules(repo)
     _git(repo, "checkout", "-q", "-b", "feature")
     _commit(repo, "src/auth.py", "x = 1\n")
 
@@ -801,6 +826,7 @@ def test_check_scans_rules_directory_once(tmp_path: Path, monkeypatch: pytest.Mo
     _commit(repo, "src/auth.py", "x = 1\n")
     _add_rule("Auth handlers must validate tokens", "src/auth.py", rule_id="validate-tokens")
     _add_rule("All modules must avoid bare print", rule_id="no-bare-print")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     calls = 0
@@ -836,6 +862,7 @@ def test_check_from_subdirectory_matches_repo_relative_paths_without_double_pref
         "packages/api/handler.py",
         rule_id="validate-handler-inputs",
     )
+    _track_rules(repo)
     (repo / "packages" / "api" / "handler.py").write_text("x = 2\n", encoding="utf-8")
 
     monkeypatch.chdir(repo / "packages" / "api")
@@ -845,3 +872,177 @@ def test_check_from_subdirectory_matches_repo_relative_paths_without_double_pref
     assert "validate-handler-inputs" in output
     assert "packages/api/handler.py" in output
     assert "packages/api/packages/api/" not in output
+
+
+def test_check_matches_untracked_file_and_skips_gitignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Untracked files match directory-scoped rules while gitignored files are skipped."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, ".gitignore", "ignored/\n")
+    _add_rule("API handlers validate inputs", "src/", rule_id="api-validate")
+    _add_rule("Ignored dir rule", "ignored/", rule_id="ignored-rule")
+    _git(repo, "add", ".mementic")
+    _git(repo, "commit", "-q", "-m", "track rules")
+
+    (repo / "src").mkdir()
+    (repo / "src" / "new_handler.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "ignored").mkdir()
+    (repo / "ignored" / "scratch.py").write_text("x = 2\n", encoding="utf-8")
+
+    output = _text(_ok("check"))
+
+    assert "[mementic: 1 rules | 1 changed files]" in output
+    assert "api-validate" in output
+    assert "src/new_handler.py" in output
+    assert "ignored-rule" not in output
+    assert "ignored/scratch.py" not in output
+
+
+def test_check_zero_commit_repo_and_base_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 0-commit repo checks staged and untracked files, while --base fails cleanly."""
+    repo = _git_repo(tmp_path, monkeypatch)
+    _ok("init")
+    _add_rule("Staged handlers validate inputs", "src/staged.py", rule_id="staged-rule")
+    _add_rule("Untracked handlers validate outputs", "src/untracked.py", rule_id="untracked-rule")
+    (repo / "src").mkdir()
+    (repo / "src" / "staged.py").write_text("s = 1\n", encoding="utf-8")
+    (repo / "src" / "untracked.py").write_text("u = 1\n", encoding="utf-8")
+    _git(repo, "add", "src/staged.py")
+
+    output = _text(_ok("check"))
+    assert "staged-rule" in output
+    assert "untracked-rule" in output
+
+    base_res = _run("check", "--base", "main")
+    assert base_res.exit_code == 1
+    assert "Error: " in _text(base_res)
+    assert "main" in _text(base_res)
+
+
+def test_check_compact_scoped_and_global_sections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check -c emits summary, ### Scoped rules with (matched: ...), and ### Global rules."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    _add_rule("Validate auth tokens", "src/auth.py", rule_id="validate-tokens")
+    _add_rule("Prefer dataclasses for internal data", rule_id="use-dataclasses")
+    _git(repo, "add", ".mementic")
+    _git(repo, "commit", "-q", "-m", "track rules")
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    result = _ok("check", "-c")
+    out = _strip_ansi(result.stdout)
+
+    assert "Lists the live rules for this diff." not in out
+    assert "╭" not in out
+    assert out.splitlines()[0] == "[mementic: 2 rules | 1 changed files]"
+    assert "### Scoped rules" in out
+    assert "### Global rules" in out
+    scoped_line = next(line for line in out.splitlines() if "#validate-tokens" in line)
+    assert scoped_line.startswith("- Validate auth tokens | Why: Architectural rationale")
+    assert scoped_line.endswith("(matched: src/auth.py)")
+    global_line = next(line for line in out.splitlines() if "#use-dataclasses" in line)
+    assert global_line.startswith("- Prefer dataclasses for internal data")
+    assert "(matched:" not in global_line
+
+
+def test_check_compact_omits_empty_sections_and_emits_only_summary_when_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check --compact omits empty sections and prints only the summary line when 0 match."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    _commit(repo, "docs/readme.md", "doc\n")
+    _add_rule("Validate auth tokens", "src/auth.py", rule_id="validate-tokens")
+    _git(repo, "add", ".mementic")
+    _git(repo, "commit", "-q", "-m", "track rules")
+
+    # Clean tree -> only summary line.
+    clean_out = _strip_ansi(_ok("check", "--compact").stdout).strip()
+    assert clean_out == "[mementic: 0 rules | no changed files]"
+
+    # Changed file with 0 matching rules -> only summary line.
+    (repo / "docs" / "readme.md").write_text("doc v2\n", encoding="utf-8")
+    no_match_out = _strip_ansi(_ok("check", "-c").stdout).strip()
+    assert no_match_out == "[mementic: 0 rules | 1 changed files]"
+
+    # Scoped match only -> omits ### Global rules.
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+    scoped_only_out = _strip_ansi(_ok("check", "-c").stdout)
+    assert "### Scoped rules" in scoped_only_out
+    assert "### Global rules" not in scoped_only_out
+
+    # Global match only -> omits ### Scoped rules.
+    (repo / "src" / "auth.py").write_text("x = 1\n", encoding="utf-8")
+    _add_rule("Keep functions small", rule_id="small-functions")
+    _git(repo, "add", ".mementic")
+    _git(repo, "commit", "-q", "-m", "track global")
+    global_only_out = _strip_ansi(_ok("check", "-c").stdout)
+    assert "### Scoped rules" not in global_only_out
+    assert "### Global rules" in global_only_out
+
+
+def test_check_compact_overflow_note_and_sanitize(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compact mode sanitizes Unicode and includes the global overflow note when truncated."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    store = _store(repo)
+    for index in range(1, 27):
+        store.write_rule(
+            Rule(
+                id=f"global-rule-{index:02d}",
+                kind="rule",
+                statement=f"Global rule \u2014 number {index:02d}",
+                why="Keep code \u201cclean\u201d",
+                created_at=f"2026-01-{index:02d}",
+            )
+        )
+    _git(repo, "add", ".mementic")
+    _git(repo, "commit", "-q", "-m", "track globals")
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    out = _strip_ansi(_ok("check", "-c").stdout)
+
+    assert "[mementic: 25 rules | 1 changed files]" in out
+    assert "\u2014" not in out
+    assert "\u201c" not in out
+    assert 'Global rule -- number 26 | Why: Keep code "clean"' in out
+    assert "+1 older global rule not shown. Run 'mementic query <topic>' to find it." in out
+
+
+def test_check_compact_does_not_import_rich(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Running ``mementic check -c`` skips importing rich and mementic.console."""
+    import sys
+
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "src/auth.py", "x = 1\n")
+    _add_rule("Validate auth tokens", "src/auth.py", rule_id="validate-tokens")
+    _git(repo, "add", ".mementic")
+    _git(repo, "commit", "-q", "-m", "track rules")
+    (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+    code = (
+        "import os, sys\n"
+        f"os.chdir({str(repo)!r})\n"
+        "from typer.testing import CliRunner\n"
+        "from mementic.cli import app\n"
+        "result = CliRunner().invoke(app, ['check', '-c'])\n"
+        "assert result.exit_code == 0, result.output\n"
+        "assert 'rich' not in sys.modules, 'rich was imported'\n"
+        "assert 'mementic.console' not in sys.modules, 'mementic.console was imported'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
