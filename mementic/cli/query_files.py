@@ -49,7 +49,7 @@ def files(
     """Show active rules and rejected alternatives affecting one or more files."""
     project_paths = context.resolve_paths()
     try:
-        canonical_paths = [project_paths.canonical_entity_path(raw) for raw in paths]
+        canonical_paths = [project_paths.canonical_cli_path(raw) for raw in paths]
     except ValueError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

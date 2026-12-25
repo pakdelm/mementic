@@ -189,7 +189,7 @@ def file(
     """Show active rules and rejected alternatives affecting a specific file."""
     paths = context.resolve_paths()
     try:
-        canonical_path = paths.canonical_entity_path(path)
+        canonical_path = paths.canonical_cli_path(path)
     except ValueError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

@@ -282,7 +282,7 @@ def test_canonical_entity_path_refuses_sibling_graph(tmp_path: Path) -> None:
     assert error.owning_dir == repo_b
     assert error.relative_path == "x.py"
     assert str(error).splitlines() == [
-        "../repo-b/x.py belongs to the graph at ../repo-b.",
+        "../repo-b/x.py belongs to the rules store at ../repo-b.",
         "Run: cd ../repo-b; mementic query file x.py",
     ]
 
@@ -391,7 +391,7 @@ def test_canonical_entity_path_normalizes_trailing_separator_of_foreign_director
     assert error.owning_dir == repo_a
     assert error.relative_path == "."
     assert str(error).splitlines() == [
-        "repo-a belongs to the graph at repo-a.",
+        "repo-a belongs to the rules store at repo-a.",
         "Run: cd repo-a; mementic query file .",
     ]
 
@@ -469,3 +469,99 @@ def test_rules_dir_ownership_and_foreign_path_refusal(tmp_path: Path) -> None:
     # A directory containing only legacy .mementic/graph.db (no rules/) does NOT own paths.
     canonical = canonical_entity_path(repo_a, "../legacy-only/src/old.py")
     assert canonical == (legacy_only / "src" / "old.py").as_posix()
+
+
+def test_project_paths_default_cwd_equals_base_dir(tmp_path: Path) -> None:
+    """Explicit ProjectPaths(base_dir=..., store_root=...) defaults cwd to base_dir."""
+    paths = ProjectPaths(base_dir=tmp_path / "repo", store_root=tmp_path / "store")
+
+    assert paths.cwd == tmp_path / "repo"
+
+
+def test_project_paths_from_cwd_walks_up_within_git_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inside a Git repo, from_cwd walks up to the nearest .mementic/rules/."""
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    _write_graph(repo)
+    sub = repo / "packages" / "api" / "src"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+
+    paths = ProjectPaths.from_cwd()
+
+    assert paths.base_dir == repo.resolve()
+    assert paths.store_root == repo.resolve()
+    assert paths.cwd == sub.resolve()
+
+
+def test_project_paths_from_cwd_linked_worktree_walks_up_within_git_file_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A linked worktree with a .git file is recognized as a Git boundary."""
+    parent_store = tmp_path / "workspace"
+    _write_graph(parent_store)
+    worktree = parent_store / "wt"
+    worktree.mkdir()
+    (worktree / ".git").write_text("gitdir: ../main/.git/worktrees/wt\n", encoding="utf-8")
+    _write_graph(worktree)
+    sub = worktree / "packages" / "api"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+
+    paths = ProjectPaths.from_cwd()
+
+    assert paths.base_dir == worktree.resolve()
+    assert paths.store_root == worktree.resolve()
+    assert paths.cwd == sub.resolve()
+
+
+def test_project_paths_from_cwd_stops_at_git_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Walking stops at .git and never leaks into an ancestor store outside the repo."""
+    workspace = tmp_path / "workspace"
+    _write_graph(workspace)
+    child_repo = workspace / "child-repo"
+    (child_repo / ".git").mkdir(parents=True)
+    sub = child_repo / "packages" / "api"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+
+    paths = ProjectPaths.from_cwd()
+
+    assert paths.base_dir == sub.resolve()
+    assert paths.store_root == sub.resolve()
+    assert paths.cwd == sub.resolve()
+
+
+def test_project_paths_from_cwd_walk_up_false_stays_at_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """walk_up=False keeps base_dir and store_root at CWD even inside a Git repo."""
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    _write_graph(repo)
+    sub = repo / "packages" / "api"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+
+    paths = ProjectPaths.from_cwd(walk_up=False)
+
+    assert paths.base_dir == sub.resolve()
+    assert paths.store_root == sub.resolve()
+    assert paths.cwd == sub.resolve()
+
+
+def test_canonical_cli_path_resolves_from_cwd_relative_to_base_dir(tmp_path: Path) -> None:
+    """canonical_cli_path resolves from cwd and expresses the result relative to base_dir."""
+    repo = tmp_path / "repo"
+    _write_graph(repo)
+    cwd = repo / "packages" / "api"
+    cwd.mkdir(parents=True)
+    paths = ProjectPaths(base_dir=repo, store_root=repo, cwd=cwd)
+
+    assert paths.canonical_cli_path("handler.py:42") == "packages/api/handler.py"
+    assert paths.canonical_cli_path("../shared/util.py") == "packages/shared/util.py"
+    assert paths.canonical_entity_path("packages/api/handler.py") == "packages/api/handler.py"

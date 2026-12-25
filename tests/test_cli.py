@@ -156,7 +156,7 @@ def test_add_rule_requires_why_and_writes_file(
         "sibling/app.py",
     )
     assert foreign.exit_code == 1
-    assert "belongs to the graph at sibling" in _text(foreign)
+    assert "belongs to the rules store at sibling" in _text(foreign)
 
 
 def test_reject_writes_rejected_rule(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

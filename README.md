@@ -227,14 +227,22 @@ If `mementic` fails, report the error and fall back to targeted reads.
 
 ## Working directory & multi-repo workspaces
 
-The rules store belongs to the directory where you ran `mementic init`. Run
-`mementic` from that directory. There is no environment variable to override
-the scope, and subdirectories or child repositories have no store until
-initialized.
+Inside a Git repository (including linked worktrees with a `.git` file),
+`mementic` walks upward from your current working directory to find the nearest
+`.mementic/rules/` store and stops at the enclosing `.git` boundary. Outside a
+Git repository, resolution stays strictly CWD-local. There is no environment
+variable to override the store location, and `mementic init` always initializes
+`.mementic/rules/` in the current working directory without walking upward so
+nested packages or child repositories can keep their own stores.
+
+Relative CLI path arguments (`--scope`, `mementic query file`, `mementic query
+files`) resolve from your current working directory and are normalized relative
+to the store root, so running `mementic add ... --scope handler.py` inside
+`packages/api/` records `packages/api/handler.py`.
 
 In a workspace with multiple repositories, initialize each repository and run
-`mementic` from the repository that owns the file. Paths are not routed across
-stores:
+`mementic` from inside the repository that owns the file. Walking never crosses
+a `.git` boundary, and paths are never routed across stores:
 
 ```sh
 cd ~/dev/workspace/repo-a
@@ -248,7 +256,7 @@ command to run:
 
 ```text
 mementic query file ../repo-b/x.py
-Error: ../repo-b/x.py belongs to the graph at ../repo-b.
+Error: ../repo-b/x.py belongs to the rules store at ../repo-b.
 Run: cd ../repo-b; mementic query file x.py
 ```
 

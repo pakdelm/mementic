@@ -1,10 +1,12 @@
-"""Project path constants and CWD-local rules store resolution for mementic.
+"""Project path constants and Git-bounded rules store resolution for mementic.
 
-The rules store is directory-local: the process working directory owns
-``.mementic/rules/``. Resolution has no ancestor walk, no Git lookup, and no
-environment override. Entity paths are interpreted relative to that directory.
-Ancestors of an entity-path input are inspected only to refuse paths owned by
-another directory's store; resolution never walks.
+Inside a Git repository, read/write commands walk upward from the process
+working directory to the nearest ancestor owning ``.mementic/rules/``,
+stopping at the ``.git`` boundary (file or directory). Outside a Git repository
+or during ``mementic init``, resolution stays strictly CWD-local. Entity paths
+are stored relative to ``base_dir`` while CLI path arguments are resolved from
+``cwd``. Ancestors of an entity-path input are inspected to refuse paths owned
+by another directory's store.
 """
 
 from __future__ import annotations
@@ -101,16 +103,48 @@ _URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 
 def resolve_base_dir() -> Path:
-    """Return the process working directory as the store anchor.
-
-    The rules store is directory-local: the directory where mementic runs owns
-    ``.mementic/rules/``. There is no ancestor walk, no Git lookup, and no
-    environment override.
+    """Return the resolved process working directory.
 
     Returns:
         The resolved process working directory.
     """
     return Path.cwd().resolve()
+
+
+def _find_git_root(cwd: Path) -> Path | None:
+    """Return the nearest ancestor (or ``cwd``) containing ``.git``.
+
+    Checks ``(candidate / ".git").exists()`` so both normal repositories
+    (``.git`` directory) and linked Git worktrees (``.git`` file) act as a
+    repository boundary.
+    """
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
+def _discover_store_root(cwd: Path) -> Path:
+    """Return the nearest rules-store owner up to the enclosing Git root.
+
+    Outside any Git repository, returns ``cwd`` without walking upward. Inside
+    a Git repository, walks upward from ``cwd`` to the first ancestor owning
+    ``.mementic/rules/``, stopping at the ``.git`` boundary. Falls back to
+    ``cwd`` when no store exists within the repository.
+    """
+    git_root = _find_git_root(cwd)
+    if git_root is None:
+        return cwd
+    candidate = cwd
+    while True:
+        if rules_dir(candidate).is_dir():
+            return candidate
+        if candidate == git_root:
+            return cwd
+        parent = candidate.parent
+        if parent == candidate:
+            return cwd
+        candidate = parent
 
 
 def clean_entity_path(raw: str) -> str:
@@ -157,19 +191,26 @@ def _looks_like_source_path(prefix: str) -> bool:
     return Path(prefix).suffix.lower() in _SOURCE_EXTENSIONS
 
 
-def canonical_entity_path(base_dir: Path, raw: str) -> str:
+def canonical_entity_path(
+    base_dir: Path,
+    raw: str,
+    *,
+    input_dir: Path | None = None,
+) -> str:
     """Return an entity path relative to ``base_dir`` with ``/`` separators.
 
     Args:
-        base_dir: Directory that owns the graph (the process CWD).
+        base_dir: Directory that owns the rules store.
         raw: Path reference, optionally with a symbol or position suffix.
+        input_dir: Optional directory relative ``raw`` inputs originate from.
+            Defaults to ``base_dir``.
 
     Returns:
         A relative path under ``base_dir`` when possible, otherwise an
         absolute path.
 
     Raises:
-        ForeignGraphPathError: When the path belongs to another directory's graph.
+        ForeignGraphPathError: When the path belongs to another directory's store.
         ValueError: When a Windows drive-absolute path is used on POSIX.
     """
     cleaned = clean_entity_path(raw)
@@ -179,14 +220,15 @@ def canonical_entity_path(base_dir: Path, raw: str) -> str:
         return cleaned
     if os.name != "nt" and _WINDOWS_DRIVE.match(cleaned):
         raise ValueError(f"Windows drive-prefixed path is not portable on this platform: {raw}")
+    anchor = base_dir if input_dir is None else input_dir
     candidate = Path(cleaned)
     if candidate.is_absolute():
         absolute = Path(os.path.normpath(str(candidate)))
     else:
-        absolute = Path(os.path.normpath(str(base_dir / candidate)))
+        absolute = Path(os.path.normpath(str(anchor / candidate)))
     owner = _owning_graph_dir(absolute, base_dir)
     if owner is not None:
-        raise ForeignGraphPathError(owner, absolute, base_dir)
+        raise ForeignGraphPathError(owner, absolute, anchor)
     try:
         return absolute.relative_to(base_dir).as_posix()
     except ValueError:
@@ -357,32 +399,53 @@ class ForeignGraphPathError(ValueError):
         owner_display = _cwd_relative_display(owning_dir, base_dir)
         target_display = _cwd_relative_display(target, base_dir)
         message = (
-            f"{target_display} belongs to the graph at {owner_display}.\n"
+            f"{target_display} belongs to the rules store at {owner_display}.\n"
             f"Run: cd {owner_display}; mementic query file {self.relative_path}"
         )
         super().__init__(message)
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True, kw_only=True, init=False)
 class ProjectPaths:
     """Resolved paths for one CLI invocation.
 
-    ``base_dir`` anchors entity paths. ``store_root`` owns the memory
-    directory; both are the process CWD in the CWD-local model, while keeping
-    them separate leaves room for a store outside the work tree later.
+    ``base_dir`` anchors entity paths, ``store_root`` owns the memory
+    directory, and ``cwd`` records the process working directory where CLI
+    path inputs originate.
     """
 
     base_dir: Path
     store_root: Path
+    cwd: Path
     _exists_cache: dict[str, bool] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
 
+    def __init__(
+        self,
+        *,
+        base_dir: Path,
+        store_root: Path,
+        cwd: Path | None = None,
+    ) -> None:
+        """Initialize resolved paths, defaulting ``cwd`` to ``base_dir``."""
+        object.__setattr__(self, "base_dir", base_dir)
+        object.__setattr__(self, "store_root", store_root)
+        object.__setattr__(self, "cwd", base_dir if cwd is None else cwd)
+        object.__setattr__(self, "_exists_cache", {})
+
     @classmethod
-    def from_cwd(cls) -> ProjectPaths:
-        """Resolve paths from the process working directory."""
-        base = resolve_base_dir()
-        return cls(base_dir=base, store_root=base)
+    def from_cwd(cls, *, walk_up: bool = True) -> ProjectPaths:
+        """Resolve paths from the process working directory.
+
+        Args:
+            walk_up: When True, walk upward inside an enclosing Git repo to
+                find the nearest ``.mementic/rules/`` directory. Pass False for
+                ``mementic init`` so stores always initialize in CWD.
+        """
+        cwd = resolve_base_dir()
+        base = _discover_store_root(cwd) if walk_up else cwd
+        return cls(base_dir=base, store_root=base, cwd=cwd)
 
     @property
     def memory_path(self) -> Path:
@@ -428,3 +491,7 @@ class ProjectPaths:
     def canonical_entity_path(self, raw: str) -> str:
         """Return ``raw`` canonicalized against ``base_dir``."""
         return canonical_entity_path(self.base_dir, raw)
+
+    def canonical_cli_path(self, raw: str) -> str:
+        """Return CLI input ``raw`` resolved from ``cwd`` relative to ``base_dir``."""
+        return canonical_entity_path(self.base_dir, raw, input_dir=self.cwd)

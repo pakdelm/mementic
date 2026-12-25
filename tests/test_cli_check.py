@@ -823,3 +823,25 @@ def test_check_scans_rules_directory_once(tmp_path: Path, monkeypatch: pytest.Mo
     assert calls == 1
     assert "validate-tokens" in output
     assert "no-bare-print" in output
+
+
+def test_check_from_subdirectory_matches_repo_relative_paths_without_double_prefixing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Running mementic check from packages/api/ matches Git diff paths without double-prefixing."""
+    repo = _repo(tmp_path, monkeypatch)
+    _commit(repo, "packages/api/handler.py", "x = 1\n")
+    _add_rule(
+        "Handlers must validate inputs",
+        "packages/api/handler.py",
+        rule_id="validate-handler-inputs",
+    )
+    (repo / "packages" / "api" / "handler.py").write_text("x = 2\n", encoding="utf-8")
+
+    monkeypatch.chdir(repo / "packages" / "api")
+    output = _text(_ok("check"))
+
+    assert "[mementic: 1 rules | 1 changed files]" in output
+    assert "validate-handler-inputs" in output
+    assert "packages/api/handler.py" in output
+    assert "packages/api/packages/api/" not in output

@@ -251,7 +251,7 @@ def test_query_file_refuses_sibling_store(tmp_path: Path, monkeypatch: pytest.Mo
 
     assert result.exit_code == 1
     stderr = _strip_ansi(result.stderr)
-    assert "Error: ../repo-b/x.py belongs to the graph at ../repo-b." in stderr
+    assert "Error: ../repo-b/x.py belongs to the rules store at ../repo-b." in stderr
     assert "Run: cd ../repo-b; mementic query file x.py" in stderr
 
 
@@ -277,7 +277,7 @@ def test_query_files_refuses_foreign_path_before_store_opens(
 
     assert result.exit_code == 1
     stderr = _strip_ansi(result.stderr)
-    assert "Error: ../repo-b/x.py belongs to the graph at ../repo-b." in stderr
+    assert "Error: ../repo-b/x.py belongs to the rules store at ../repo-b." in stderr
     assert "Run: cd ../repo-b; mementic query file x.py" in stderr
     assert calls == []
 
@@ -293,7 +293,7 @@ def test_add_refuses_sibling_store(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
     assert result.exit_code == 1
     stderr = _strip_ansi(result.stderr)
-    assert "Error: ../repo-b/x.py belongs to the graph at ../repo-b." in stderr
+    assert "Error: ../repo-b/x.py belongs to the rules store at ../repo-b." in stderr
     assert "Run: cd ../repo-b; mementic query file x.py" in stderr
     assert _rule_ids(repo_a) == []
     assert _rule_ids(repo_b) == []
@@ -309,7 +309,7 @@ def test_reject_refuses_sibling_store(tmp_path: Path, monkeypatch: pytest.Monkey
     result = _run("reject", "Avoid X", "--why", "Reason", "-e", "../repo-b/x.py")
 
     assert result.exit_code == 1
-    assert "belongs to the graph at ../repo-b." in _text(result)
+    assert "belongs to the rules store at ../repo-b." in _text(result)
     assert _rule_ids(repo_a) == []
     assert _rule_ids(repo_b) == []
 
@@ -338,7 +338,7 @@ def test_add_with_mixed_scopes_writes_nothing(
     )
 
     assert result.exit_code == 1
-    assert "belongs to the graph at ../repo-b." in _text(result)
+    assert "belongs to the rules store at ../repo-b." in _text(result)
     assert _rule_ids(repo_a) == []
     assert _rule_ids(repo_b) == []
 
@@ -370,7 +370,7 @@ def test_query_file_prefix_refuses_foreign_directory(
     result = _run("query", "file", "repo-a", "--prefix")
 
     assert result.exit_code == 1
-    assert "belongs to the graph at repo-a." in _text(result)
+    assert "belongs to the rules store at repo-a." in _text(result)
 
 
 def test_query_file_prefix_with_trailing_separator_refuses_foreign_directory(
@@ -387,7 +387,7 @@ def test_query_file_prefix_with_trailing_separator_refuses_foreign_directory(
 
     assert result.exit_code == 1
     stderr = _strip_ansi(result.stderr)
-    assert "Error: repo-a belongs to the graph at repo-a." in stderr
+    assert "Error: repo-a belongs to the rules store at repo-a." in stderr
     assert "Run: cd repo-a; mementic query file ." in stderr
     assert "repo-a/" not in stderr
 
@@ -621,3 +621,143 @@ def test_linked_worktree_reads_tracked_rules(
     status_res = _run("status")
     assert status_res.exit_code == 0, _text(status_res)
     assert "1 rules, 0 rejected, 1 archived" in _text(status_res)
+
+
+def test_subdirectory_commands_discover_repo_store_and_resolve_cwd_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From packages/api/ in a Git repo, add/reject/query discover the root store and resolve from CWD."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    _init(repo, monkeypatch)
+    pkg = repo / "packages" / "api"
+    pkg.mkdir(parents=True)
+    (pkg / "handler.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "legacy.py").write_text("x = 2\n", encoding="utf-8")
+
+    monkeypatch.chdir(pkg)
+
+    add_res = _run(
+        "add",
+        "Validate API payloads",
+        "--why",
+        "Boundary safety",
+        "--scope",
+        "handler.py",
+    )
+    assert add_res.exit_code == 0, _text(add_res)
+    reject_res = _run(
+        "reject",
+        "Mutate global state",
+        "--why",
+        "Breaks isolation",
+        "--instead",
+        "Pass request context",
+        "--scope",
+        "legacy.py",
+    )
+    assert reject_res.exit_code == 0, _text(reject_res)
+
+    assert not (pkg / ".mementic").exists()
+    added_rule = _store(repo).get_rule("validate-api-payloads")
+    assert added_rule is not None
+    assert added_rule.scope == ["packages/api/handler.py"]
+    rejected_rule = _store(repo).get_rule("mutate-global-state")
+    assert rejected_rule is not None
+    assert rejected_rule.scope == ["packages/api/legacy.py"]
+
+    qfile_res = _run("query", "file", "handler.py", "-c")
+    assert qfile_res.exit_code == 0, _text(qfile_res)
+    qfile_out = _strip_ansi(qfile_res.stdout)
+    assert "[mementic: 1 rules | packages/api/handler.py]" in qfile_out
+    assert "#validate-api-payloads" in qfile_out
+
+    qfiles_res = _run("query", "files", "handler.py", "legacy.py", "-c")
+    assert qfiles_res.exit_code == 0, _text(qfiles_res)
+    qfiles_out = _strip_ansi(qfiles_res.stdout)
+    assert "#validate-api-payloads" in qfiles_out
+    assert "#mutate-global-state" in qfiles_out
+
+
+def test_init_in_git_subdirectory_creates_local_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mementic init always creates .mementic/rules/ in CWD even inside an initialized Git repo."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    _init(repo, monkeypatch)
+    pkg = repo / "packages" / "api"
+    pkg.mkdir(parents=True)
+    monkeypatch.chdir(pkg)
+
+    result = _run("init")
+
+    assert result.exit_code == 0, _text(result)
+    assert (pkg / ".mementic" / "rules").is_dir()
+    assert (pkg / "AGENTS.md").is_file()
+
+
+def test_subdirectory_walk_stops_at_git_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child Git repo without .mementic/ does not inherit a parent folder's store outside .git."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    _init(workspace, monkeypatch)
+
+    child_repo = workspace / "child-repo"
+    child_repo.mkdir()
+    subprocess.run(["git", "init"], cwd=child_repo, check=True, capture_output=True)
+    sub = child_repo / "packages" / "api"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+
+    result = _run("query", "stats")
+
+    assert result.exit_code == 1
+    assert "no mementic rules store" in _text(result).lower()
+    assert sub.resolve().as_posix() in _text(result)
+
+
+def test_linked_worktree_subdirectory_discovers_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Running from a subdirectory of a linked Git worktree discovers the worktree store."""
+    main_repo = tmp_path / "main-repo"
+    main_repo.mkdir()
+    subprocess.run(["git", "init"], cwd=main_repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+    _init(main_repo, monkeypatch)
+    pkg = main_repo / "packages" / "api"
+    pkg.mkdir(parents=True)
+    (pkg / "handler.py").write_text("x = 1\n", encoding="utf-8")
+    _add_rule("Validate worktree handler", "packages/api/handler.py")
+    subprocess.run(["git", "add", "."], cwd=main_repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=main_repo, check=True, capture_output=True)
+
+    worktree = tmp_path / "linked-wt"
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "feature/sub", str(worktree)],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+    assert (worktree / ".git").is_file()
+
+    monkeypatch.chdir(worktree / "packages" / "api")
+    qfile_res = _run("query", "file", "handler.py", "-c")
+    assert qfile_res.exit_code == 0, _text(qfile_res)
+    assert "#validate-worktree-handler" in _strip_ansi(qfile_res.stdout)

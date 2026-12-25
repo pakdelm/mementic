@@ -128,3 +128,28 @@ def test_rule_writer_deprecate_many_and_prefix(tmp_path: Path) -> None:
     assert set(archived_rules) == {"alpha-one", "beta-two"}
     assert archived_rules["alpha-one"].deprecated_reason == "consolidated"
     assert [rule.id for rule in store.list_rules(archived=False)] == ["beta-three"]
+
+
+def test_rule_writer_canonicalizes_scope_from_input_dir(tmp_path: Path) -> None:
+    """RuleWriter resolves scope inputs from input_dir and stores them relative to base_dir."""
+    repo = tmp_path / "repo"
+    rules_dir = repo / ".mementic" / "rules"
+    archive_dir = repo / ".mementic" / "archive"
+    rules_dir.mkdir(parents=True)
+    subdir = repo / "packages" / "api"
+    subdir.mkdir(parents=True)
+
+    store = RuleStore(rules_dir, archive_dir)
+    writer = RuleWriter(store, base_dir=repo, input_dir=subdir)
+
+    rule, _ = writer.add_rule(
+        "Validate request schemas",
+        why="Reject malformed inputs at boundary.",
+        scope=["handler.py", "routes/", "../shared/types.py"],
+    )
+
+    assert rule.scope == [
+        "packages/api/handler.py",
+        "packages/api/routes/",
+        "packages/shared/types.py",
+    ]
