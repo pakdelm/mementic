@@ -145,6 +145,40 @@ def test_sync_creates_missing_file(tmp_path: Path) -> None:
     assert md.read_text(encoding="utf-8") == _block()
 
 
+def test_sync_creates_missing_parent_directories(tmp_path: Path) -> None:
+    """Syncing a nested target path creates missing parent directories cleanly."""
+    target = tmp_path / ".cursor" / "rules" / "mementic.mdc"
+    result = sync_enforcement(target, label=".cursor/rules/mementic.mdc")
+
+    assert "Created .cursor/rules/mementic.mdc" in result
+    assert target.exists()
+    assert target.read_text(encoding="utf-8") == _block()
+
+
+def test_sync_warns_when_parent_mkdir_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Parent directory creation OSErrors return a warning instead of raising."""
+    target = tmp_path / ".cursor" / "rules" / "mementic.mdc"
+
+    def fail_mkdir(
+        self: Path,
+        mode: int = 0o777,
+        parents: bool = False,
+        exist_ok: bool = False,
+    ) -> None:
+        raise PermissionError("read-only parent")
+
+    monkeypatch.setattr(Path, "mkdir", fail_mkdir)
+
+    result = sync_enforcement(target, label=".cursor/rules/mementic.mdc")
+
+    assert "Warning" in result
+    assert ".cursor/rules/mementic.mdc" in result
+    assert "read-only parent" in result
+    assert not target.exists()
+
+
 def test_sync_appends_to_existing_preserving_user_content(tmp_path: Path) -> None:
     """A file without a section gets the block appended; user content stays."""
     md = tmp_path / "AGENTS.md"

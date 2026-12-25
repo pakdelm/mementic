@@ -235,11 +235,13 @@ def test_status_reports_empty_store_and_counts(project_dir: Path) -> None:
     assert "1 rules, 1 rejected, 0 archived" in counts_out
 
 
-def test_status_missing_agents_md_reports_failure(project_dir: Path) -> None:
+def test_status_missing_instruction_files_warns_and_exits_zero(project_dir: Path) -> None:
     (project_dir / "AGENTS.md").unlink()
     result = _run("status")
-    assert result.exit_code == 1
-    assert "[FAIL]" in _text(result)
+    assert result.exit_code == 0
+    output = _text(result)
+    assert "[WARN]" in output
+    assert "[FAIL]" not in output
 
 
 def test_status_malformed_rule_reports_failure(project_dir: Path) -> None:
