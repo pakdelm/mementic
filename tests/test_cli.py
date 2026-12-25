@@ -367,3 +367,43 @@ def test_views_helpers_format_rules_cleanly() -> None:
     assert "REJECTED:" in detail
     assert "Hard to test" in detail
     assert "Pass dependencies" in detail
+
+
+def test_status_warns_on_stale_scope_without_failing_or_mutating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mementic status warns on missing active scope paths, exits 0, and never mutates .mementic/."""
+    monkeypatch.chdir(tmp_path)
+    _ok("init")
+    _ok(
+        "add",
+        "Validate deleted module",
+        "--why",
+        "Keep boundaries clean",
+        "--scope",
+        "src/removed.py",
+        "--id",
+        "stale-scope-rule",
+    )
+
+    mementic_dir = tmp_path / ".mementic"
+    before = {
+        path.relative_to(mementic_dir).as_posix(): path.read_bytes()
+        for path in sorted(mementic_dir.rglob("*"))
+        if path.is_file()
+    }
+
+    result = _ok("status")
+    out = _text(result)
+
+    assert "[WARN]" in out
+    assert "Scopes" in out
+    assert "stale-scope-rule: src/removed.py" in out
+    assert "3/4 checks passed" in out
+
+    after = {
+        path.relative_to(mementic_dir).as_posix(): path.read_bytes()
+        for path in sorted(mementic_dir.rglob("*"))
+        if path.is_file()
+    }
+    assert after == before
