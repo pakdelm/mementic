@@ -1,7 +1,7 @@
 ---
 name: planner
 description: Read-only planner that cuts one spec into ordered, independently implementable slices with file footprints, interface contracts, and a test per acceptance criterion. Use before implementation and when the orchestrator needs to detect overlap between specs.
-model: inherit
+model: flash
 mainAgent: false
 subagent: true
 tools:
@@ -34,7 +34,8 @@ that directory only. Never modify any file.
 
 - A **slice** is a vertical, independently testable step that leaves `main` working if it
   ships alone. Prefer "storage + its tests" over "all storage, then all tests".
-- Size: usually 5 files or fewer and one review round of attention. Split larger work.
+- Size: prefer **1 to 3 cohesive vertical slices** per spec (typically <= 5 files per slice)
+  to avoid micro-slicing overhead. Split larger work only when dependencies require it.
 - Every AC belongs to exactly one slice. Cross-cutting ACs (audit log, docs) go to the last
   slice that can prove them.
 - Order slices by dependency: storage → domain logic → CLI/output → docs. State each

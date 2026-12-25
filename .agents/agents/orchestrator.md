@@ -79,7 +79,11 @@ recommends) and **start immediately**.
 
 ## Phase 5: Integration check
 
-When every spec has reported `FINAL:`, start one `integrator` in `check` mode:
+Skip `integrator` when the batch has only **1 spec** or all specs form a **single linear stack**
+(the tip spec's final gates already verified the full stacked branch).
+
+Otherwise (2 or more parallel/unstacked lanes), when every spec has reported `FINAL:`, start
+one `integrator` (`flash`) in `check` mode:
 
 ```
 Mode: check

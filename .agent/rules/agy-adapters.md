@@ -9,13 +9,13 @@ these concrete bindings:
 Define each role with `define_subagent` using the full text of `.agents/agents/<role>.md`
 plus the role's adapter rules below, then launch with `invoke_subagent`:
 
-| Role | `EnableWriteTools` | `EnableSubagentTools` | `EnableMCPTools` | `Workspace` | Notes |
-| --- | --- | --- | --- | --- | --- |
-| `planner` | `true` | `false` | `false` | `"inherit"` | Prompt-restricted: never edit files; needs `run_command` for read-only `git show`/`log` and repo inspection |
-| `spec-lead` | `true` | `true` | `true` | `"share"` | Runs in its own shared-repo working copy (`WT`); children inherit `WT` |
-| `implementer` | `true` | `false` | `false` | `"inherit"` | Inherits `spec-lead`'s `WT`; never commits or pushes |
-| `reviewer` | `true` | `false` | `false` | `"inherit"` | Prompt-restricted: never edit files; needs `run_command` for independent `git diff` + quality gates (`spec-lead` verifies `git status --short` before/after) |
-| `integrator` | `true` | `true` | `true` | `"share"` | `Workspace: "share"` isolates throwaway trial merges; clean up via `manage_subagents(Action="kill")` after check mode |
+| Role | `Model` | `EnableWriteTools` | `EnableSubagentTools` | `EnableMCPTools` | `Workspace` | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `planner` | `"flash"` | `true` | `false` | `false` | `"inherit"` | Prompt-restricted: never edit files; needs `run_command` for read-only `git show`/`log` and repo inspection |
+| `spec-lead` | `"flash"` | `true` | `true` | `true` | `"share"` | Runs in its own shared-repo working copy (`WT`); children inherit `WT` |
+| `implementer` | `"inherit"` | `true` | `false` | `false` | `"inherit"` | Inherits `spec-lead`'s `WT`; reused across all slices of one spec via `send_message`; never commits or pushes |
+| `reviewer` | `"inherit"` | `true` | `false` | `false` | `"inherit"` | Prompt-restricted: never edit files; runs once per spec in `final` mode (reused via `send_message` for fix re-checks); trusts `spec-lead`'s verified gate output instead of re-running full gates |
+| `integrator` | `"flash"` | `true` | `true` | `true` | `"share"` | Only launched when >= 2 parallel/unstacked lanes exist; `Workspace: "share"` isolates throwaway trial merges; clean up via `manage_subagents(Action="kill")` after check mode |
 
 - **Exploration:** Use the built-in `research` subagent wherever canonical docs mention a
   read-only exploration subagent (`explore` / `research`).
