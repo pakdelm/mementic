@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Independent read-only reviewer that checks a change in a given worktree against its spec's acceptance criteria and project conventions, and runs the quality gates. Use after implementation or for a second opinion.
-model: pro
+model: inherit
 mainAgent: false
 subagent: true
 tools:
@@ -25,14 +25,16 @@ absolute paths under `WT` for reads. Never create, edit, or delete any file.
 
 ## Workflow
 
-1. Get the change set. In slice mode, use `git status --short` and `git diff`. `git diff`
-   does not show untracked files, so read every new file in full. In final mode, use
-   `git diff BASE...HEAD` plus any uncommitted changes.
-2. Run the gates yourself in `WT`: `uv run pytest`, `uv run ruff check .`,
-   `uv run ruff format --check .`, `uv run mypy .`.
-3. Walk the checklist. In final mode, also check cross-slice consistency, leftover dead
-   code, docs, and the `CHANGELOG.md` entry for user-facing changes.
-4. Return the report below.
+1. Get the change set in `WT`: run `git diff origin/<base>...HEAD` plus `git status --short`
+   (and read any untracked files in full). On re-check rounds (`Round >= 2`), inspect only
+   the new fix commit(s) and verify prior findings are resolved.
+2. **Do not re-run the full gate suite** (`pytest`, `ruff`, `mypy`) when `spec-lead` has
+   already provided verified gate results in the brief. Only run a targeted command if you
+   suspect a broken/tautological test or want to check `mementic check --base origin/<base> -c`
+   against active project rules.
+3. Walk the checklist, including cross-slice consistency, leftover dead code, docs, and the
+   `CHANGELOG.md` entry for user-facing changes.
+4. Return the compact report below.
 
 ## Checklist
 

@@ -28,14 +28,17 @@ You run unattended; never ask the user questions.
 
 ## Workflow
 
+You may receive multiple slices of the same spec sequentially via follow-up messages; reuse
+your existing context in `WT` rather than re-reading unchanged files.
+
 1. Read the spec, your brief, the code you will change, and its existing tests. Match the
    conventions already in use.
 2. **Tests first.** For each in-scope AC, write `test_<behavior>` and watch it fail for the
-   right reason: `uv run pytest -xvs tests/test_x.py::test_name`.
+   right reason: `pytest -xvs tests/test_x.py::test_name`.
 3. Implement the minimal change that makes the tests pass.
-4. Run all gates in `WT` until they pass or a failure is clearly pre-existing:
-   `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`.
-   Run `uv run ruff format .` to fix formatting.
+4. Run `ruff format` on modified files, then verify in one chained command: targeted slice
+   tests (`pytest tests/test_x.py ...`), `ruff check .`, and `mypy .`. The `spec-lead` runs
+   the authoritative full-repo `pytest` suite once per checkpoint.
 5. Return the report below.
 
 Load skills when they fit: `test-debug` for unexpected test failures, `type-fix` for mypy
@@ -57,7 +60,8 @@ errors, `lint-fix` for ruff violations, `python-refactor` when the slice needs r
 ## Fix rounds
 
 For each gate failure or review finding: fix it, or push back with concrete reasoning (spec
-text, project rule, or evidence). Rerun all gates afterwards.
+text, project rule, or evidence). Re-run the affected tests, `ruff check .`, and `mypy .`
+afterwards.
 
 ## Report format
 

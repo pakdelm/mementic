@@ -41,10 +41,10 @@ the active harness adapter for worktree setup, subagent dispatch, and GitHub PR 
 
 ## Phase 1: Preflight
 
-1. Record the baseline gates in `WT`: `uv run pytest`, `uv run ruff check .`,
-   `uv run ruff format --check .`, `uv run mypy .`. Failures here are pre-existing.
+1. **Skip redundant baseline gates** when starting from clean `origin/main` or a green parent
+   spec branch (only run a baseline check if a gate fails later and appears pre-existing).
 2. **Plan check.** Use the plan from your brief. If there is none, or the start ref is a
-   parent spec branch whose code differs from what the plan assumed, start a `planner`
+   parent spec branch whose code differs from what the plan assumed, start a `planner` (`flash`)
    against `WT` and use its plan.
 3. **Decisions.** Accept the planner's recommended option for each decision unless an active
    project rule contradicts it, and add each choice to the PR's **Assumptions** section. If
@@ -52,33 +52,26 @@ the active harness adapter for worktree setup, subagent dispatch, and GitHub PR 
    that contains only the spec status change and the question.
 4. Set the spec's `**Status:**` to `in-progress`.
 
-## Phase 2: Slice loop
+## Phase 2: Slice loop (one warm implementer)
 
-Execute the plan's slices in dependency order. For each slice:
+Launch **one** `implementer` (`inherit`) for Slice 1 and reuse that **same** `implementer`
+via `send_message` for every subsequent slice and fix round (keeping codebase and spec
+context warm). Execute slices in dependency order:
 
-1. **Implement.** Start `implementer` with the implementer brief, including the slice's
-   files, contract, and tests from the plan verbatim. Keep its handle for fix rounds.
-2. **Verify yourself.** In `WT`: the slice's named tests, then `uv run ruff check .`,
-   `uv run ruff format --check .`, `uv run mypy .`, `git status --short`,
+1. **Implement.** Send the implementer brief for slice `K` (files, contract, tests from the
+   plan verbatim). For slices `K >= 2`, send only the slice delta via `send_message`.
+2. **Verify yourself.** In `WT`: run the slice's named tests plus `git status --short` and
    `git diff --stat`. Changes outside the slice's planned files need a reason from the
-   implementer; send failures or unexplained changes back and repeat.
-3. **Review.** Record `git status --short` before and after starting a **fresh** `reviewer`
-   with the reviewer brief (confirming the reviewer modified no files).
-4. **Resolve.**
-   - `approved`: tick the slice's ACs, then `git add -A` and
-     `git commit -m "<type>: <imperative summary>"` in `git-commit` style. If pre-commit
-     hooks modify files, stage them and commit again. Never pass `--no-verify`.
-   - `changes requested`: forward `critical` and `warning` findings verbatim to the same
-     implementer, verify again, and send the result to the **same** reviewer for a re-check.
-     Batch `nit`s into one round at the end of the slice.
-   - The spec, the plan's contracts, and active project rules override reviewer
-     opinions. If the reviewer says the spec or plan is wrong, record that as an Assumption
-     or Open item and continue.
-5. **Plan drift.** If a slice proves the plan wrong (a missing caller, a contract that
-   cannot work), start a `planner` against `WT` to replan the **remaining** slices only.
-6. **Circuit breaker.** After 3 review rounds on one slice, commit what passes the gates,
-   record the unresolved findings as Open items, and continue with independent slices. The
-   PR becomes a **draft**.
+   implementer; send failures or unexplained changes back via `send_message`.
+3. **Commit slice.** Once slice tests pass and scope is clean, tick the slice's ACs, then
+   `git add -A` and `git commit -m "<type>: <imperative summary>"` in `git-commit` style.
+   If pre-commit hooks modify files, stage them and commit again. Never pass `--no-verify`.
+4. **Plan drift.** If a slice proves the plan wrong (a missing caller, a contract that
+   cannot work), start a `planner` (`flash`) against `WT` to replan the **remaining** slices
+   only.
+
+Defer code review to Phase 4 (one thorough `inherit` review over the full PR diff) rather than
+spawning a separate `reviewer` per slice.
 
 While waiting for a child, end your turn with one line starting with `PROGRESS:`. Never
 poll or sleep. Implementers run one at a time inside your worktree.
@@ -98,11 +91,22 @@ These rules keep your PR compatible with the other specs in flight:
 - Before the final gate, run `git fetch origin` and `git merge --no-edit origin/<PR base>`.
   Resolve conflicts, rerun all four gates, and commit. Never rebase; never force-push.
 
-## Phase 4: Final gate and PR
+## Phase 4: Final gate, single review, and PR
 
-1. Re-run all four gates in `WT` and compare with the baseline.
-2. Start a fresh `reviewer` in `final` mode over `git diff origin/<PR base>...HEAD`. Resolve
-   findings with the same loop and circuit breaker, and commit the fixes.
+1. Run all four full-repo gates in `WT` in one chained command (`ruff check . && ruff format --check . && mypy . && pytest`) and record the exact pass/fail summary. If any gate fails, send the failure output to the **same** `implementer` via `send_message`, commit fixes, and re-run until green.
+2. Record `git status --short` before and after starting **one** `reviewer` (`inherit`) in `final`
+   mode over `git diff origin/<PR base>...HEAD`, pasting the verified gate output into the
+   reviewer brief so the reviewer does not re-run the full gate suite.
+   - `approved`: proceed to step 3.
+   - `changes requested`: forward `critical` and `warning` findings verbatim to the **same**
+     `implementer` via `send_message`, re-run the full-repo gates once, commit the fix, and
+     send only the fix commit diff + updated gate summary to the **same** `reviewer` via
+     `send_message`. Batch `nit`s into the same fix round if trivial.
+   - The spec, the plan's contracts, and active project rules override reviewer opinions. If
+     the reviewer says the spec or plan is wrong, record that as an Assumption or Open item
+     and continue.
+   - **Circuit breaker:** after **2** fix rounds (3 total review passes), stop looping, record
+     unresolved findings as Open items, and open the PR as a **draft**.
 3. Set the spec's status to `done` if every AC is ticked and proven, otherwise leave it as
    `in-progress`. Commit.
 4. `git push -u origin spec/<NN>-<slug>`.
@@ -160,12 +164,13 @@ no bulk reformatting outside planned files.
 ## Reviewer brief
 
 ```
-Mode: slice | final
+Mode: final
 Worktree: <WT>   PR base: origin/<base>
 Spec: <WT>/.agents/specs/<NN>_<slug>.md
 Acceptance criteria under review (verbatim): ...
-Plan for this slice (files, contract, tests): ...
-Change set: uncommitted changes in WT (slice) | git diff origin/<base>...HEAD (final)
-Implementer report: <paste>
-Round: <n>. Prior findings to re-check: <rounds ≥ 2 only>
+Planned footprint: ...
+Change set: git diff origin/<base>...HEAD
+Verified gate results (from spec-lead): ruff check, ruff format, mypy, pytest — <exact summary>
+Implementer report(s): <paste>
+Round: <n>. Prior findings & fix diff to re-check: <rounds >= 2 only>
 ```
