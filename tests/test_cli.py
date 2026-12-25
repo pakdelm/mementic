@@ -270,8 +270,11 @@ def test_init_tracks_mementic_dir_and_syncs_enforcement(
     agents_text = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
     assert START_MARKER in agents_text
     assert END_MARKER in agents_text
+    assert "## Mementic (Required on Code Tasks)" in agents_text
+    assert "mementic check -c" in agents_text
+    assert "uv run mementic" not in agents_text
     template = load_template()
-    assert len(template.splitlines()) <= 28
+    assert len(template.splitlines()) <= 35
     for token in ("mementic add", "mementic reject", "mementic deprecate"):
         assert token in agents_text
 
