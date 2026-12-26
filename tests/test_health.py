@@ -266,3 +266,31 @@ def test_check_rules_health_warns_when_no_instruction_file_has_marker(tmp_path: 
         "(custom --target paths are not auto-detected). "
         "Run 'mementic init' or 'mementic init --target CLAUDE.md'."
     )
+
+
+def test_check_rules_health_handles_invalid_utf8_and_oserror_in_instruction_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invalid UTF-8 bytes or OSErrors in candidate instruction files do not crash status."""
+    (tmp_path / ".mementic" / "rules").mkdir(parents=True)
+    agents_md = tmp_path / "AGENTS.md"
+    claude_md = tmp_path / "CLAUDE.md"
+    agents_md.write_bytes(b"\xff\xfe invalid utf-8\n")
+    claude_md.write_bytes(b"\xff\xfe\n<!-- mementic:start -->\n")
+
+    items = check_rules_health(tmp_path)
+    by_label = {item.label: item for item in items}
+    assert by_label["Instructions"].status == "ok"
+    assert by_label["Instructions"].hint == "Enforcement section found in CLAUDE.md."
+
+    original_read_text = Path.read_text
+
+    def fail_claude_read(self: Path, *args: object, **kwargs: object) -> str:
+        if self == claude_md:
+            raise PermissionError("unreadable")
+        return original_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", fail_claude_read)
+    items_after = check_rules_health(tmp_path)
+    by_label_after = {item.label: item for item in items_after}
+    assert by_label_after["Instructions"].status == "warn"

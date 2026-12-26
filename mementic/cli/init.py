@@ -36,7 +36,8 @@ def _resolve_target_path(target: str | None, paths: ProjectPaths) -> Path:
         Normalized target instruction file path.
 
     Raises:
-        ValueError: If ``target`` is empty or whitespace-only.
+        ValueError: If ``target`` is empty, whitespace-only, or points to an
+            existing directory.
     """
     if target is None:
         return paths.agents_md
@@ -47,7 +48,10 @@ def _resolve_target_path(target: str | None, paths: ProjectPaths) -> Path:
 
     expanded = Path(stripped).expanduser()
     candidate = expanded if expanded.is_absolute() else paths.base_dir / expanded
-    return Path(os.path.normpath(str(candidate)))
+    resolved = Path(os.path.normpath(str(candidate)))
+    if resolved.is_dir():
+        raise ValueError("--target must be a file path, not a directory.")
+    return resolved
 
 
 def init(
@@ -95,7 +99,7 @@ def init(
     rules_label = display_path(paths.rules_dir, paths.base_dir)
     target_label = display_path(target_path, paths.base_dir)
     enforcement_note = (
-        "Skipped AGENTS.md enforcement block (--rules-only)."
+        "Skipped instruction file enforcement block (--rules-only)."
         if rules_only
         else sync_enforcement(target_path, label=target_label)
     )

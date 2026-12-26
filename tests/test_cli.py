@@ -444,17 +444,31 @@ def test_init_target_claude_md_and_nested_path(
     assert "custom/ABS.md" in _text(abs_res)
     assert START_MARKER in abs_target.read_text(encoding="utf-8")
 
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    tilde_res = _ok("init", "--target", "~/agent-rules/CLAUDE.md")
+    assert "agent-rules/CLAUDE.md" in _text(tilde_res)
+    tilde_file = fake_home / "agent-rules" / "CLAUDE.md"
+    assert tilde_file.is_file()
+    assert START_MARKER in tilde_file.read_text(encoding="utf-8")
+
 
 def test_init_target_and_rules_only_are_mutually_exclusive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Passing --target with --rules-only or an empty --target exits 1 before creating .mementic."""
+    """Invalid --target values or pairing with --rules-only exit 1 before creating .mementic."""
     monkeypatch.chdir(tmp_path)
+    existing_dir = tmp_path / "docs"
+    existing_dir.mkdir()
 
     for argv in (
         ["init", "--target", "CLAUDE.md", "--rules-only"],
         ["init", "--target", "AGENTS.md", "--rules-only"],
         ["init", "--target", "   "],
+        ["init", "--target", "."],
+        ["init", "--target", "docs"],
     ):
         result = _run(*argv)
         assert result.exit_code == 1, f"{argv} should exit 1"

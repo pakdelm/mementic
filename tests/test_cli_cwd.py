@@ -547,7 +547,7 @@ def test_init_rules_only_does_not_create_gitignore(
 
     output = _text(result)
     assert result.exit_code == 0, output
-    assert "Skipped AGENTS.md enforcement block (--rules-only)." in output
+    assert "Skipped instruction file enforcement block (--rules-only)." in output
     assert ".mementic/rules" in output
     assert not (tmp_path / ".gitignore").exists()
 
