@@ -121,7 +121,7 @@ def _add_rule(
     """Seed an active rule."""
     args = ["add", statement, "--why", why, "--id", rule_id]
     if scope is not None:
-        args += ["-e", scope]
+        args += ["-s", scope]
     _ok(*args)
 
 
@@ -410,7 +410,7 @@ def test_check_surfaces_rejected_rules_with_why_and_instead(
         "Hidden side effects break read-only tools",
         "--instead",
         "Run explicit migration CLI before deploy",
-        "-e",
+        "-s",
         "src/db.py",
         "--id",
         "no-import-migrations",

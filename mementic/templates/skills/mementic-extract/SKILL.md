@@ -37,7 +37,7 @@ Inspect repository sources in strict priority order:
 ## 3. Curation & scoping rules
 
 - **Pathless by default:** Keep repo-wide rules pathless by default. Pass
-  `--scope` / `-e <file-or-dir>` only when a rule genuinely applies to a
+  `--scope` / `-s <file-or-dir>` only when a rule genuinely applies to a
   specific subsystem, directory, or file.
 - **Active rules vs. rejected alternatives:** Record durable architectural
   invariants with `mementic add` (`kind: rule`). Record rejected approaches that
@@ -74,10 +74,10 @@ Execute writes in order:
 
 1. Add active rules:
    `mementic add "<statement>" --why "..."` (with optional `--scope` /
-   `-e <path>`).
+   `-s <path>`).
 2. Add rejected alternatives:
    `mementic reject "<proposal>" --why "..."` (with optional `--instead "..."`
-   and optional `--scope` / `-e <path>`).
+   and optional `--scope` / `-s <path>`).
 3. Add any genuinely retired historical rules and immediately archive them:
    `mementic add "<old-statement>" --why "..."` followed by
    `mementic deprecate <old-id> --reason "..."`.

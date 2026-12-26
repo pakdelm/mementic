@@ -27,7 +27,7 @@ directory; never edit `.mementic/` files manually (reading is allowed).
    refactors, or lint rules). Check `mementic history` first, then propose
    exact text, why, and optional scope at task end (Approve/Skip, or list
    without blocking in autonomous runs). Mutate the store only after approval;
-   pass optional `--scope` / `-e PATH` only for file/directory rules:
+   pass optional `--scope` / `-s PATH` only for file/directory rules:
    - Active invariant: `mementic add "<statement>" --why "..."`
    - Ruled-out approach: `mementic reject "<proposal>" --why "..." --instead "..."`
      (use `mementic reject`, not `mementic add "Never ..."`)

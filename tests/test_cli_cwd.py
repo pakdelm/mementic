@@ -47,7 +47,7 @@ def _init(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _add_rule(statement: str, scope: str) -> None:
-    result = _run("add", statement, "--why", "Reason", "-e", scope)
+    result = _run("add", statement, "--why", "Reason", "-s", scope)
     assert result.exit_code == 0, _text(result)
 
 
@@ -135,7 +135,7 @@ def test_add_canonicalizes_absolute_path_under_cwd(
     target.parent.mkdir()
     target.write_text("x = 1", encoding="utf-8")
 
-    result = _run("add", "Use JWT", "--why", "Tokens", "-e", str(target))
+    result = _run("add", "Use JWT", "--why", "Tokens", "-s", str(target))
 
     assert result.exit_code == 0, _text(result)
     rule = _store(tmp_path).get_rule("use-jwt")
@@ -150,7 +150,7 @@ def test_query_file_strips_symbol_and_line_suffixes(
     target = tmp_path / "src" / "auth.py"
     target.parent.mkdir()
     target.write_text("x = 1", encoding="utf-8")
-    assert _run("add", "Use JWT", "--why", "Tokens", "-e", "src/auth.py").exit_code == 0
+    assert _run("add", "Use JWT", "--why", "Tokens", "-s", "src/auth.py").exit_code == 0
 
     for query in ("src/auth.py:handler", "src/auth.py:42", "src/auth.py:42:7"):
         result = _run("query", "file", query, "-c")
@@ -289,7 +289,7 @@ def test_add_refuses_sibling_store(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     _begin_repo(repo_b, monkeypatch)
     monkeypatch.chdir(repo_a)
 
-    result = _run("add", "Use X", "--why", "Reason", "-e", "../repo-b/x.py")
+    result = _run("add", "Use X", "--why", "Reason", "-s", "../repo-b/x.py")
 
     assert result.exit_code == 1
     stderr = _strip_ansi(result.stderr)
@@ -306,7 +306,7 @@ def test_reject_refuses_sibling_store(tmp_path: Path, monkeypatch: pytest.Monkey
     _begin_repo(repo_b, monkeypatch)
     monkeypatch.chdir(repo_a)
 
-    result = _run("reject", "Avoid X", "--why", "Reason", "-e", "../repo-b/x.py")
+    result = _run("reject", "Avoid X", "--why", "Reason", "-s", "../repo-b/x.py")
 
     assert result.exit_code == 1
     assert "belongs to the rules store at ../repo-b." in _text(result)
@@ -331,9 +331,9 @@ def test_add_with_mixed_scopes_writes_nothing(
         "Mixed Scopes",
         "--why",
         "Reason",
-        "-e",
+        "-s",
         "src/auth.py",
-        "-e",
+        "-s",
         "../repo-b/x.py",
     )
 
@@ -349,7 +349,7 @@ def test_add_stores_url_scope_unchanged(tmp_path: Path, monkeypatch: pytest.Monk
     _begin_repo(repo_a, monkeypatch)
     monkeypatch.chdir(repo_a)
 
-    result = _run("add", "Url Scope", "--why", "Reason", "-e", "https://example.com/x.py?q=1")
+    result = _run("add", "Url Scope", "--why", "Reason", "-s", "https://example.com/x.py?q=1")
 
     assert result.exit_code == 0, _text(result)
     assert _rule_ids(repo_a) == ["url-scope"]
@@ -417,7 +417,7 @@ def test_stored_outside_path_round_trips(tmp_path: Path, monkeypatch: pytest.Mon
     outside.parent.mkdir(parents=True)
     outside.write_text("x = 1", encoding="utf-8")
     monkeypatch.chdir(repo_a)
-    assert _run("add", "Outside Path", "--why", "Reason", "-e", "../unowned/x.py").exit_code == 0
+    assert _run("add", "Outside Path", "--why", "Reason", "-s", "../unowned/x.py").exit_code == 0
 
     rule = _store(repo_a).get_rule("outside-path")
     result = _run("query", "file", "../unowned/x.py", "-c")
@@ -443,7 +443,7 @@ def test_stored_outside_path_survives_its_directory_gaining_a_store(
     _begin_repo(repo_a, monkeypatch)
     monkeypatch.chdir(repo_a)
 
-    result = _run("add", "Outside Path", "--why", "Reason", "-e", "../outside/x.py")
+    result = _run("add", "Outside Path", "--why", "Reason", "-s", "../outside/x.py")
 
     assert result.exit_code == 0, _text(result)
     rule = _store(repo_a).get_rule("outside-path")
@@ -579,7 +579,7 @@ def test_linked_worktree_reads_tracked_rules(
     src_file.write_text("x = 1\n", encoding="utf-8")
     assert (
         _run(
-            "add", "Keep API responses stateless", "--why", "Horizontal scale", "-e", "src/app.py"
+            "add", "Keep API responses stateless", "--why", "Horizontal scale", "-s", "src/app.py"
         ).exit_code
         == 0
     )

@@ -331,7 +331,7 @@ def test_query_and_check_surface_rejected_entries(
             "Vulnerable to XSS exfiltration",
             "--instead",
             "Use HttpOnly SameSite cookies",
-            "-e",
+            "-s",
             "src/auth.py",
         ).exit_code
         == 0

@@ -233,7 +233,7 @@ def test_fresh_repo_end_to_end_workflow(
         "Require explicit connection pool timeouts",
         "--why",
         "Prevents hung workers during database failover",
-        "-e",
+        "-s",
         "src/db/",
         "--id",
         "pool-timeout-required",

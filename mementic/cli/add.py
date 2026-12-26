@@ -18,7 +18,7 @@ def add(
     scope: list[str] | None = typer.Option(
         None,
         "--scope",
-        "-e",
+        "-s",
         help="Scoped file or directory path. Repeat to bind multiple paths.",
     ),
     rule_id: str | None = typer.Option(
@@ -56,7 +56,7 @@ def reject(
     scope: list[str] | None = typer.Option(
         None,
         "--scope",
-        "-e",
+        "-s",
         help="Scoped file or directory path. Repeat to bind multiple paths.",
     ),
     rule_id: str | None = typer.Option(

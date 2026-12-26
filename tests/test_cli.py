@@ -91,7 +91,7 @@ def test_add_rule_requires_why_and_writes_file(
         "Zero runtime overhead compared to Pydantic models",
         "--scope",
         "mementic/",
-        "-e",
+        "-s",
         "tests/",
     )
     out = _text(res)

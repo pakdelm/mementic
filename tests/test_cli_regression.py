@@ -165,7 +165,7 @@ def test_init_second_run_updates_section_in_place(bare_dir: Path) -> None:
 
 
 def test_add_rule_and_reject_roundtrip(project_dir: Path) -> None:
-    _ok("add", "Use PostgreSQL", "--why", "ACID transactions", "-e", "db/config.py")
+    _ok("add", "Use PostgreSQL", "--why", "ACID transactions", "-s", "db/config.py")
     _ok(
         "reject",
         "Use raw SQL string interpolation",
@@ -173,7 +173,7 @@ def test_add_rule_and_reject_roundtrip(project_dir: Path) -> None:
         "SQL injection risk",
         "--instead",
         "Use parameterized queries",
-        "-e",
+        "-s",
         "db/config.py",
     )
     store = _store()
@@ -284,7 +284,7 @@ def test_query_file_and_stats_on_seeded_store(project_dir: Path) -> None:
     target = project_dir / "src" / "auth.py"
     target.parent.mkdir()
     target.write_text("x = 1\n", encoding="utf-8")
-    _ok("add", "Validate JWT signatures", "--why", "Security", "-e", "src/auth.py")
+    _ok("add", "Validate JWT signatures", "--why", "Security", "-s", "src/auth.py")
 
     file_out = _text(_ok("query", "file", "src/auth.py", "-c"))
     assert "[mementic: 1 rules | src/auth.py]" in file_out
