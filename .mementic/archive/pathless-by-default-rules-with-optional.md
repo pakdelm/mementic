@@ -2,6 +2,8 @@
 mementic: "0.1"
 kind: rule
 created_at: "2026-12-23"
+deprecated_at: "2026-12-26"
+deprecated_reason: Replaced short flag -e with -s on --scope
 ---
 Pathless-by-default rules with optional ancestor-directory scopes
 

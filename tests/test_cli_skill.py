@@ -229,7 +229,7 @@ def test_bundled_extract_skill_uses_unified_rule_cli() -> None:
         "mementic reject",
         "mementic deprecate",
         "--scope",
-        "-e",
+        "-s",
         "rejected",
     ):
         assert expected in skill, f"missing expected instruction {expected!r} in SKILL.md"

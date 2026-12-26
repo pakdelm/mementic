@@ -71,13 +71,13 @@ def test_load_template_contains_cli_commands() -> None:
 
 
 def test_load_template_omits_mandatory_file_gate_and_notes_optional_entity() -> None:
-    """The mandatory file gate is removed and --scope/-e is documented as optional."""
+    """The mandatory file gate is removed and --scope/-s is documented as optional."""
     template = load_template()
     assert "File gate" not in template
     assert "query file" not in template
     assert "query files" not in template
     assert "pass\n   optional" in template or "pass optional" in template
-    assert "`--scope` / `-e PATH`" in template
+    assert "`--scope` / `-s PATH`" in template
 
 
 def test_load_template_uses_unified_query_command() -> None:
@@ -117,6 +117,8 @@ def test_load_template_enforces_quiet_human_gated_contract() -> None:
     assert "1. **Required: Query first.**" in template
     assert "2. **Required: Check before done.**" in template
     assert "3. **Propose durable rules only.**" in template
+    assert "Proactively\n   propose only essential, abstract" in template
+    assert "no code internals" in template
     assert "never edit `.mementic/` files manually (reading is allowed)" in template
     assert "Never write rules inline" in template
     assert "text, why," in template
@@ -535,7 +537,7 @@ def test_bundled_mementic_extract_commands_and_workflow() -> None:
         "--why",
         "--instead",
         "--scope",
-        "-e",
+        "-s",
         "--reason",
         "CHECK_GLOBAL_LIMIT",
         "mementic check",

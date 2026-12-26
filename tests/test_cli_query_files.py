@@ -82,7 +82,7 @@ def _add_rule(*scopes: str, statement: str = "Scoped Rule", why: str = "Reason")
     """Add an active rule scoped to every path in ``scopes``."""
     args = ["add", statement, "--why", why]
     for scope in scopes:
-        args.extend(["-e", scope])
+        args.extend(["-s", scope])
     _ok(*args)
 
 
@@ -95,7 +95,7 @@ def _reject_rule(
     """Add an active rejected rule scoped to every path in ``scopes``."""
     args = ["reject", proposal, "--why", why, "--instead", instead]
     for scope in scopes:
-        args.extend(["-e", scope])
+        args.extend(["-s", scope])
     _ok(*args)
 
 

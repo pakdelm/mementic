@@ -81,7 +81,7 @@ pip install --no-cache-dir /wheels/*.whl
 mementic init
 test -f AGENTS.md
 test -d .mementic/rules
-mementic add "Use JWT Auth" --why "Token-based authentication" -e {entity_rel}
+mementic add "Use JWT Auth" --why "Token-based authentication" -s {entity_rel}
 test -f .mementic/rules/use-jwt-auth.md
 mementic query file {entity_rel} -c > /tmp/result.txt
 grep -q 'use-jwt-auth' /tmp/result.txt

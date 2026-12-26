@@ -5,238 +5,98 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
 [![License: Apache-2.0](https://img.shields.io/github/license/pakdelm/mementic)](LICENSE)
 
-**Declarative architectural memory for AI coding agents.**
+**Git-tracked architectural rules and rejected alternatives for AI coding agents.**
 
-AI coding agents start every session from scratch, re-reading the same ADRs
-and docs, burning tokens, and still breaking rules your project already agreed
-on.
-
-Mementic fixes that with a local CLI and a Git-tracked plain-text rules store
-(`.mementic/rules/*.md`) where you and your agents record one unified model
-(`Rule`) with two kinds:
-
-- **Active rules (`kind: rule`):** architectural invariants the code must
-  follow, with a required `--why` rationale and optional file or directory
-  `--scope`.
-- **Rejected alternatives (`kind: rejected`):** approaches the project
-  explicitly ruled out, with a required `--why` rationale, optional
-  `--instead` alternative, and optional `--scope`.
-
-`mementic init` adds a short instruction block to `AGENTS.md` (or another harness
-file via `--target PATH`, such as `CLAUDE.md`).
-Before starting a task, your agent asks Mementic which rules apply; before
-wrapping up, it runs `mementic check -c` against `git diff` to see active rules
-and rejected alternatives for the changed files alongside repo-wide rules.
+Agents query Mementic before coding (`mementic query -c`) and check their diff before finishing (`mementic check -c`). Rules live as plain Markdown in `.mementic/rules/` with no daemon, no cloud, and no API keys, working with any CLI-capable agent.
 
 ![mementic demo](scripts/demo/terminal.gif)
 
-> **Beta:** The core workflow (`init`, `add`, `reject`, `query`, `check`,
-> `deprecate`, `history`, `list`, `status`, `skill`) is in daily use across
-> `AGENTS.md`-aware coding agents, but the project is still evolving before
-> `1.0`.
+## Quick start
 
-## Key features
-
-- **Less wasted context, fewer repeated reads:** Agents ask a question and get
-  back only the rules and rejected alternatives that apply to the task instead
-  of burning tokens re-reading entire docs and ADR folders every session.
-- **Git-native plain-text storage:** Every rule is a readable Markdown file
-  with YAML frontmatter in `.mementic/rules/<slug>.md`, reviewable in pull
-  requests, diffable in Git, and shared automatically across branches,
-  worktrees, and teammates.
-- **Rules that stay scoped to the right code:** Define repo-wide principles or
-  tie rules to specific files and folders with `--scope` (`-e`), so agents see
-  the right rules whenever they touch that area.
-- **A safety net before every commit:** Check your `git diff` against active
-  rules before wrapping up, catching forgotten invariants before they reach
-  code review.
-- **Rules that evolve cleanly:** Retire outdated rules to `.mementic/archive/`
-  with `mementic deprecate`, inspect retired history with `mementic history`,
-  and automatically down-rank rules whose scoped paths no longer exist.
-- **Auditable agent behavior:** Compact output keeps context tight while
-  echoing exactly which rules Mementic supplied, so you can see what guided
-  your agent's work.
-- **Private and zero-setup:** Everything lives in plain Markdown files in your
-  repository. No cloud service, no API keys, no telemetry, and no background
-  daemon.
-
-## How mementic differs
-
-Most tools that claim to remember your project watch what the agent did and
-summarize it. That gives you a picture of past behavior, not a record of what
-the project decided or why.
-
-Mementic stores the rules themselves. When an agent asks what rules apply to a
-task, the answer comes from what the project wrote down:
-
-- Every active rule (`mementic add`) and rejected alternative
-  (`mementic reject`) carries a required `--why` rationale; rejected entries
-  can also record `--instead`.
-- Nothing is inferred behind your back. Rules enter only through
-  `mementic add`, `mementic reject`, or direct Markdown edits in
-  `.mementic/rules/`.
-- The store is plain text on disk, tracked in Git alongside your code. No
-  external service, no credentials, no telemetry.
-
-**Why not just `AGENTS.md` or `.claude/rules/`?** Hand-maintained instruction
-files lock your rules to one harness, grow stale quietly, and get loaded in
-full on every turn. Mementic separates project knowledge from any single
-coding agent: one plain-text store in `.mementic/rules/` works identically
-across Claude Code, Codex, Cursor, and any other CLI-capable agent. Every
-decision captures *why* it exists—including approaches you explicitly ruled
-out so agents stop re-proposing them—and surfaces only the rules relevant to
-the task or diff, while built-in retirement and health checks keep the store
-current as the codebase evolves.
-
-## Install
+### Install
 
 ```bash
 uv tool install git+https://github.com/pakdelm/mementic.git
 ```
 
-That installs the `mementic` binary (requires Python 3.11+). Upgrade later with
-`uv tool upgrade mementic`. Distribution is git-only (no PyPI package), with
-prebuilt wheels and sdists attached to each [GitHub Release](https://github.com/pakdelm/mementic/releases).
+Requires Python 3.11+. Upgrade with `uv tool upgrade mementic`. Prebuilt wheels are attached to [GitHub Releases](https://github.com/pakdelm/mementic/releases).
 
-## Quick start
-
-Browse [Mementic's own rules store](.mementic/rules/) for real active and
-rejected examples.
+### Usage
 
 ```bash
-cd ~/dev/my-project
-
-# 1. Create .mementic/rules/ and sync AGENTS.md (or pass --target CLAUDE.md)
+# 1. Create .mementic/rules/ and sync AGENTS.md (or --target CLAUDE.md)
 mementic init
 
-# 2. Record active rules and rejected alternatives (repo-wide by default, or scoped with --scope)
-mementic add "Require idempotency keys on charge endpoints" \
-  --why "Avoid double billing on client retries" \
-  --scope src/payments.py
+# 2. Add an architectural rule and a rejected alternative
+mementic add "Require idempotency keys" --why "Avoid double billing" --scope src/payments.py
+mementic reject "Log raw payloads" --why "Exposes PII" --instead "Log redacted IDs"
 
-mementic reject "Log raw payment payloads for debugging" \
-  --why "Exposes cardholder PII in application logs" \
-  --instead "Log redacted transaction IDs via the shared helper" \
-  --scope src/payments.py
-
-# 3. Before a task, ask what rules apply (natural-language question or keywords)
-mementic query "how do payments avoid double billing?"
-#    or compact agent output:
-mementic query -c "how do payments avoid double billing?"
-
-# 4. After editing src/payments.py, check which live rules apply to your git diff
-git diff --stat
+# 3. Query before coding, check before committing
+mementic query -c "avoid double billing"
 mementic check -c
-
-# 5. Retire outdated rules into .mementic/archive/ and inspect history
-mementic deprecate require-idempotency-keys-on-charge \
-  --reason "Replaced by gateway-managed deduplication"
-mementic history
 ```
 
-`mementic init` also writes an enforcement section into `AGENTS.md` (or the file
-passed to `--target PATH`, creating parent directories and the file if needed
-and replacing only the `<!-- mementic:start -->` ... `<!-- mementic:end -->`
-block on re-runs).
+See [Mementic's own rules store](.mementic/rules/) for real examples.
 
-Adding a duplicate slug fails cleanly rather than overwriting an existing rule
-(including slugs already archived in `.mementic/archive/`). Edit the Markdown
-file directly to update an active rule, or pass `--id <slug>` to choose a
-distinct slug.
+## Why Mementic
 
-## Agent setup
+- **Plain Markdown in Git:** Rules live in `.mementic/rules/<slug>.md` (archived in `.mementic/archive/`), making them PR-reviewable, diffable, and shared across branches and worktrees.
+- **Active rules + rejected alternatives:** Record both invariants (`add`) and ruled-out approaches (`reject` with `--instead`) so agents stop re-proposing dead ends.
+- **Harness-agnostic:** One store works across Claude Code, Codex, Cursor, and any CLI-capable agent via `mementic init --target PATH`.
+- **Fast & local:** In-memory SQLite FTS5 search with zero setup, no background service, and no telemetry.
 
-`mementic init` syncs the enforcement section into `AGENTS.md` by default, or
-into another harness instruction file with `--target PATH` (for example,
-`mementic init --target CLAUDE.md`, creating missing parent directories
-automatically). Any agent that reads the target file picks it up
-automatically.
+## Commands
 
-Core commands agents use:
-
-| Action | Command |
+| Command | Purpose |
 |---|---|
-| Load context before a task | `mementic query -c <topic or question>` |
-| Check rules for one file | `mementic query file <path> [-c]` |
-| Check rules for several files | `mementic query files <path...> [-c]` |
-| Record an active rule | `mementic add STATEMENT --why "..." [--scope PATH] [--id SLUG]` |
-| Record a rejected alternative | `mementic reject PROPOSAL --why "..." [--instead "..."] [--scope PATH] [--id SLUG]` |
-| Deprecate outdated rules | `mementic deprecate ID... [--reason "..."]` |
-| List active or archived rules | `mementic list [--kind rule\|rejected] [--archived] [-c]` |
-| Inspect archived rules, or one active/archived slug | `mementic history [slug] [-c]` |
-| List rules for the current diff | `mementic check [--base REF] [-c]` |
+| `mementic init [--target PATH] [--rules-only]` | Create `.mementic/rules/` and sync the enforcement block into `AGENTS.md` (or `--target PATH`) |
+| `mementic add STATEMENT --why TEXT [--scope/-s PATH] [--id SLUG]` | Add an active rule (repo-wide by default, or scoped with `--scope`/`-s`) |
+| `mementic reject PROPOSAL --why TEXT [--instead TEXT] [--scope/-s PATH]` | Record a rejected alternative |
+| `mementic query [-c] <topic or question>` | Ranked search across active rules and rejected alternatives |
+| `mementic query file <path> [--prefix] [-c]` | Rules scoped to a file or its ancestor directories (`query files` for multiple) |
+| `mementic check [--base REF] [-c]` | Informational listing of scoped + global rules for `git diff` (exits `0` on matches) |
+| `mementic deprecate <id...> [-r REASON]` | Move rule(s) to `.mementic/archive/` (accepts unique 3+ char slug prefixes) |
+| `mementic list [--kind rule\|rejected] [--archived] [-c]` | List rules newest-first (`-n 0` for all, `-o` offset) |
+| `mementic history [slug] [-c]` | List archived rules or inspect one rule by slug/prefix |
+| `mementic status` | Health check for rules, scopes, `.gitignore`, and `AGENTS.md`/`CLAUDE.md` markers |
+| `mementic skill install [-d PATH]` / `skill show [NAME]` | Opt-in install or print of bundled skills (default `mementic-extract`, no store needed) |
 
-`--scope` (`-e`) accepts a file or directory path and can be repeated. Omit it
-for repo-wide rules (retrieved via `mementic query` and listed by
-`mementic check` alongside path-bound matches, newest first, capped at 25);
-pass it to bind rules to specific files or ancestor directories for
-`mementic check` and for `mementic query file` / `query files` (which only
-return path-bound rules). `--why` is required on both `mementic add` and
-`mementic reject`; on `mementic deprecate`, `-r` is `--reason`.
+> Pass `-c`/`--compact` on `query`, `check`, `list`, and `history` for plain agent-friendly output. Prefix single-word queries matching a subcommand with `--` (e.g., `mementic query -- stats`).
 
-`mementic query`, `query file`, `query files`, and `mementic check` accept
-`-c`/`--compact` for plain text without Rich panels.
+## Onboarding skill (optional)
 
-### Onboarding skill
-
-To seed a rules store on an existing repository from its ADRs, specs,
-architecture docs, and code invariants, install the bundled `mementic-extract`
-skill (opt-in; `mementic init` never installs skills, and `mementic skill` does
-not require or create `.mementic/` or `AGENTS.md`):
+Seed an existing repo from its ADRs, specs, and code invariants with the bundled `mementic-extract` skill (`mementic init` never installs skills):
 
 ```bash
-# Project-local (default: .agents/skills)
-mementic skill install
-mementic skill install -d .claude/skills
-
-# User-level / global harness directories (~ is expanded)
-mementic skill install -d ~/.claude/skills
-mementic skill install -d ~/.config/opencode/skills
-mementic skill install -d ~/.agents/skills
-
-# Inspect or pipe the raw SKILL.md without writing files
-mementic skill show
-mementic skill show mementic-extract
+mementic skill install                     # default: .agents/skills
+mementic skill install -d ~/.claude/skills # supports ~ expansion
+mementic skill show                        # print raw SKILL.md without writing
 ```
-
-`mementic skill install [--dir PATH]` (`-d`) writes
-`<dir>/mementic-extract/SKILL.md` idempotently while leaving sibling skills and
-extra files untouched. `mementic skill show [NAME]` prints the raw `SKILL.md`
-to stdout (default `mementic-extract`). The skill guides your agent through
-preflight checks, prioritized discovery, curation, and a human approval gate
-before running `mementic add`, `mementic reject`, or `mementic deprecate`.
 
 ### The enforcement contract (summary)
 
-This is a copy of what `mementic init` writes into `AGENTS.md` (or the file
-passed to `--target PATH`; see
-[mementic/templates/enforcement.md](mementic/templates/enforcement.md) for the
-verbatim template):
+`mementic init` syncs this block into `AGENTS.md` (or `--target PATH`; see [mementic/templates/enforcement.md](mementic/templates/enforcement.md)):
 
 ```markdown
 ## Mementic: Required Workflow
 
-Architectural rules live in Git-tracked `.mementic/rules/`. Run `mementic`
-directly from any directory in the repo; `--scope` paths are relative to the
-store root owning `.mementic/`. Always use the `mementic` CLI to modify the
-rules store; never edit `.mementic/` files manually (reading is allowed).
+Rules live in Git-tracked `.mementic/rules/`. Run `mementic` from any repo
+directory; never edit `.mementic/` files manually (reading is allowed).
 
-1. **Required: Query first.** Before reading code, making design decisions, or
-   discussing codebase architecture, run `mementic query -c <topic>`. Re-query
-   whenever moving to a new area or topic, or after context compaction.
+1. **Required: Query first.** Before reading code, designing, or discussing
+   architecture, run `mementic query -c <topic>`. Re-query on topic switches
+   or after context compaction.
 2. **Required: Check before done.** Follow active rules and rejected
    alternatives. Before reporting a code change done, run `mementic check -c`
    (or `mementic check --base <ref> -c` for committed branch work); it lists
    live rules for the diff and does not statically verify code.
-3. **Propose durable rules only.** Never write rules inline. Propose an entry
-   only for durable architectural invariants or rejected alternatives a skilled
-   developer might re-propose; skip slice-level choices, local refactors, and
-   linter/type-checker rules. Check `mementic history` before re-proposing a
-   retired rule, then propose exact text, why, and optional scope at task end
-   via a brief Approve/Skip prompt, or list it in the final summary
-   without blocking in autonomous runs. Modify the store via the `mementic` CLI
-   only after approval or an explicit user request, and pass optional
-   `--scope` / `-e PATH` only for file- or directory-scoped rules:
+3. **Propose durable rules only.** Never write rules inline. Proactively
+   propose only essential, abstract, single-principle architectural invariants
+   or rejected alternatives (no code internals like function/constant names,
+   refactors, or lint rules). Check `mementic history` first, then propose
+   exact text, why, and optional scope at task end (Approve/Skip, or list
+   without blocking in autonomous runs). Mutate the store only after approval;
+   pass optional `--scope` / `-s PATH` only for file/directory rules:
    - Active invariant: `mementic add "<statement>" --why "..."`
    - Ruled-out approach: `mementic reject "<proposal>" --why "..." --instead "..."`
      (use `mementic reject`, not `mementic add "Never ..."`)
@@ -245,100 +105,9 @@ rules store; never edit `.mementic/` files manually (reading is allowed).
 If `mementic` fails, report the error and fall back to targeted reads.
 ```
 
-## Working directory & multi-repo workspaces
+## Storage & workspaces
 
-Inside a Git repository (including linked worktrees with a `.git` file),
-`mementic` walks upward from your current working directory to find the nearest
-`.mementic/rules/` store and stops at the enclosing `.git` boundary. Outside a
-Git repository, resolution stays strictly CWD-local. There is no environment
-variable to override the store location, and `mementic init` always initializes
-`.mementic/rules/` in the current working directory without walking upward so
-nested packages or child repositories can keep their own stores.
-
-Relative CLI path arguments (`--scope`, `mementic query file`, `mementic query
-files`) resolve from your current working directory and are normalized relative
-to the store root, so running `mementic add ... --scope handler.py` inside
-`packages/api/` records `packages/api/handler.py`.
-
-In a workspace with multiple repositories, initialize each repository and run
-`mementic` from inside the repository that owns the file. Walking never crosses
-a `.git` boundary, and paths are never routed across stores:
-
-```sh
-cd ~/dev/workspace/repo-a
-mementic init
-mementic add "Never log raw payment payloads" --why "Protects cardholder PII" --scope src/payments.py
-mementic query file src/payments.py
-```
-
-Passing a path owned by another repository's store is refused with the exact
-command to run:
-
-```text
-mementic query file ../repo-b/x.py
-Error: ../repo-b/x.py belongs to the rules store at ../repo-b.
-Run: cd ../repo-b; mementic query file x.py
-```
-
-Repositories that receive the enforcement block another way (a parent folder, a
-shared instruction file, or a hand-maintained `AGENTS.md`) can run
-`mementic init --rules-only` to create `.mementic/rules/` without touching
-`AGENTS.md`.
-
-`mementic query file --prefix src` returns every rule bound under that prefix
-(anchored at the start of the stored path, not a substring search or glob).
-
-## CLI reference
-
-| Command | What it does |
-|---|---|
-| `mementic --version` (`-V`) | Print the installed package version and exit |
-| `mementic init [--rules-only] [--target PATH]` | Create `.mementic/rules/` when missing (idempotent), warn if `.gitignore` ignores `.mementic/`, and sync `AGENTS.md` (or `--target PATH`, creating missing parent directories; mutually exclusive with `--rules-only`) |
-| `mementic query [-c/--compact] <topic or question>` | Ranked context pack via in-memory FTS5 BM25 search over active rules and rejected alternatives |
-| `mementic query file <path> [--prefix] [-c/--compact]` | Active rules and rejected alternatives for a file (exact path and ancestor-directory match by default) |
-| `mementic query files <path...> [-c/--compact]` | Merged active rules and rejected alternatives for several files (exact + ancestor-directory match) |
-| `mementic query stats` | Rules store statistics (active rules, rejected alternatives, scoped paths, archived count) |
-| `mementic add <statement> --why TEXT [--scope/-e PATH] [--id SLUG]` | Record an active architectural rule in `.mementic/rules/<slug>.md` |
-| `mementic reject <proposal> --why TEXT [--instead TEXT] [--scope/-e PATH] [--id SLUG]` | Record a rejected alternative in `.mementic/rules/<slug>.md` |
-| `mementic deprecate <id...> [-r/--reason REASON]` | Move one or more active rules from `.mementic/rules/` to `.mementic/archive/` with optional reason; IDs accept exact slugs or unique prefixes (min 3 chars) |
-| `mementic history [slug] [-n/--limit N] [-o/--offset N] [-c/--compact]` | List archived rules from `.mementic/archive/` (default 20; `-n 0` = all; `-o`/`--offset` to page; `-c` for TSV), or inspect one active or archived rule by exact slug or unique prefix |
-| `mementic check [--base REF] [-c/--compact]` | Live rules for `git diff`: path-bound matches for changed files plus repo-wide global rules (newest first, capped at 25; informational, exits 0 on matches); `--base REF` diffs against the merge-base with `REF`; `-c` emits compact plain text |
-| `mementic list [--kind rule\|rejected] [--archived] [-n/--limit N] [-o/--offset N] [-c/--compact]` | List active (or `--archived`) rules newest-first (default 20; `-n 0` = all; `-o`/`--offset` to page; `-c` for TSV) |
-| `mementic status` | Health checklist for `.mementic/rules/`, rule frontmatter validity, active scope liveness, `.gitignore`, and `AGENTS.md` / `CLAUDE.md` enforcement markers |
-| `mementic skill install [--dir/-d PATH]` | Install or update bundled agent skills into `<dir>/<name>/SKILL.md` (default `.agents/skills`; supports `~` expansion; no store required) |
-| `mementic skill show [NAME]` | Print the raw `SKILL.md` of a bundled skill to stdout (default `mementic-extract`; no store required) |
-
-**CLI conventions:**
-
-- **Subcommand disambiguation:** For a single-word query matching a `query`
-  subcommand (`file`, `files`, `stats`), prefix it with `--` (e.g.,
-  `mementic query -- stats`). Multi-word queries such as
-  `mementic query "file permissions"` route to search automatically.
-- **Paging & compact TSV:** Browsing commands (`list`, `history`) page
-  newest-first with `-n`/`--limit` (`0` = all) and `-o`/`--offset`, emit a next-page
-  footer when truncated, render full untruncated slugs in Rich tables, and
-  support `-c`/`--compact` for plain tab-separated output.
-- **Short slug prefixes:** Commands taking rule IDs (`deprecate`, `history`)
-  resolve an exact slug or a case-insensitive unique prefix (minimum 3
-  characters), exiting 1 without writing if ambiguous.
-
-## Storage
-
-Rules live as plain-text Markdown files with YAML frontmatter in Git-tracked
-directories:
-
-| Directory | Holds |
-|---|---|
-| `.mementic/rules/<slug>.md` | Active architectural rules (`kind: rule`) and rejected alternatives (`kind: rejected`) |
-| `.mementic/archive/<slug>.md` | Deprecated rules moved by `mementic deprecate`, with `deprecated_at` and optional `deprecated_reason` in frontmatter |
-
-Rule IDs are derived from the filename stem (`<slug>.md`) rather than stored in
-frontmatter, and liveness is derived from the directory (`.mementic/rules/` vs
-`.mementic/archive/`). Each file uses YAML frontmatter starting with
-`mementic: "0.1"`, followed by `kind`, `created_at` (`"YYYY-MM-DD"`), optional
-`scope`, and archive-only `deprecated_at`/`deprecated_reason`,
-then the plain-text rule statement (no `# ` heading), `## Why`, and optional
-`## Instead`:
+Each rule is a Markdown file in `.mementic/rules/<slug>.md` (ID = filename stem, status = directory):
 
 ```markdown
 ---
@@ -354,33 +123,14 @@ Require idempotency keys on charge endpoints
 Avoid double billing on client retries.
 ```
 
-`mementic query` builds a transient in-memory SQLite FTS5 index (Porter
-stemming + BM25 ranking) directly from `.mementic/rules/*.md` on demand, with
-no persistent database file on disk.
-
-## Limitations
-
-- **Starts empty:** `mementic init` scans nothing; the rules store builds up as
-  you and your agents record rules while working (or seed it with the optional
-  `mementic-extract` skill).
-- **Informational `check`:** `mementic check -c` surfaces live rules touched by
-  the diff for you and your agent to review; it does not statically verify code
-  or fail CI on matches.
-- **Agent integration relies on instruction adherence:** `mementic init` wires
-  `AGENTS.md` by default (or any target file via `mementic init --target PATH`,
-  such as `CLAUDE.md` or `.cursor/rules/mementic.mdc`); `mementic status`
-  auto-detects `AGENTS.md` and `CLAUDE.md` and warns without failing on custom
-  targets.
+- **Git-bounded discovery:** Commands walk up from CWD to the nearest `.mementic/rules/` and stop at `.git` (including worktrees). Outside Git and during `mementic init`, resolution stays CWD-local.
+- **CWD-relative paths:** `--scope` and `query file` resolve from CWD and refuse paths owned by a foreign store.
+- **Limitations:** Starts empty (seed via `mementic-extract` or as you work); `mementic check` is informational (does not statically verify code); enforcement relies on agent instruction adherence.
 
 <details>
 <summary><strong>Docker Sandboxes (<code>sbx</code>)</strong></summary>
 
-The v3 mixin in [docker/sbx-mementic/](docker/sbx-mementic/) installs the CLI
-into a sandbox workload. The kit image is not published; the committed kit
-directory is self-contained and installs the pinned public release tag archive
-directly, with no staging step required. Pass that directory from your mementic
-checkout as `--kit` and run `sbx` from the repository that owns the rules
-store:
+The v3 mixin in [docker/sbx-mementic/](docker/sbx-mementic/) installs the pinned release tag into a sandbox workload (see [docker/sbx-mementic/README.md](docker/sbx-mementic/README.md)):
 
 ```sh
 sbx run docker.io/docker/sbx-kit-shell:1.0.0 \
@@ -388,20 +138,8 @@ sbx run docker.io/docker/sbx-kit-shell:1.0.0 \
 mementic init
 ```
 
-See [docker/sbx-mementic/README.md](docker/sbx-mementic/README.md) for details.
-Use direct mode (not `--clone`, which breaks workspace persistence). The
-workload must provide `python3` (Docker's default agent templates do;
-`*-minimal` variants may not). On Windows, the guest path appears under
-`/c/...`.
-
 </details>
 
-## Contributing
+## Contributing & License
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). PRs are welcome: tests (run in parallel
-with `pytest-xdist`), lint, formatting, and `mypy` must be clean, and no CLA or
-DCO sign-off is required.
-
-## License
-
-Apache 2.0. See [LICENSE](LICENSE).
+PRs are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under [Apache 2.0](LICENSE).

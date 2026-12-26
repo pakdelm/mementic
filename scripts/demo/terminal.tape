@@ -18,15 +18,15 @@ Require mementic
 
 Set Shell "powershell"
 Set FontFamily "Consolas"
-Set FontSize 19
+Set FontSize 18
 Set Width 1250
-Set Height 900
+Set Height 780
 Set Theme "GitHub Dark"
-Set Padding 30
+Set Padding 28
 Set BorderRadius 12
 Set WindowBar Rings
 Set WindowBarSize 36
-Set TypingSpeed 25ms
+Set TypingSpeed 22ms
 # Capture at 25 fps: VHS's default 50 fps outruns the frame grabber, and
 # dropped frames shorten the recording so it plays faster than the tape.
 Set Framerate 25
@@ -44,36 +44,28 @@ Enter
 Sleep 300ms
 Type "Clear-Host"
 Enter
-Sleep 800ms
+Sleep 600ms
 Show
 
-Sleep 600ms
+Sleep 500ms
 
 Type "mementic init"
 Enter
-Sleep 1500ms
+Sleep 1400ms
 
-Type `mementic add "Require idempotency keys on charge endpoints" --why "Avoid double billing" --scope src/payments.py`
+Type `mementic add "Require idempotency keys" --why "Avoid double billing" --scope src/payments.py`
 Enter
-Sleep 1500ms
+Sleep 1400ms
 
-Type `mementic reject "Log raw payment payloads for debugging" --why "Exposes cardholder PII" --instead "Log redacted transaction IDs" --scope src/payments.py`
+Type `mementic reject "Log raw payloads" --why "Exposes PII" --instead "Log redacted IDs"`
 Enter
-Sleep 1500ms
+Sleep 1400ms
 
-Type "mementic list"
+Type `mementic query "avoid double billing"`
 Enter
-Sleep 2000ms
-
-Type `mementic query "how do payments avoid double billing?"`
-Enter
-Sleep 3500ms
-
-Type "git diff --stat"
-Enter
-Sleep 1500ms
+Sleep 2800ms
 
 Type "mementic check"
 Enter
 
-Sleep 9s
+Sleep 6s
