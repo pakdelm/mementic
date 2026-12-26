@@ -118,8 +118,9 @@ def changed_files(directory: Path, *, base: str | None = None) -> list[ChangedFi
         diff_point = _resolve_diff_point(directory, base)
         diff_changes = _parse_name_status(_diff_name_status(directory, diff_point))
     elif base is not None:
-        _resolve_diff_point(directory, base)
-        diff_changes = []
+        raise GitDiffError(
+            f"cannot resolve a merge-base with {base} in {directory}: repository has no commits yet"
+        )
     else:
         diff_changes = _parse_name_status(_diff_cached_name_status(directory))
     untracked = _untracked_paths(directory)

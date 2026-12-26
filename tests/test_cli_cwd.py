@@ -761,3 +761,27 @@ def test_linked_worktree_subdirectory_discovers_store(
     qfile_res = _run("query", "file", "handler.py", "-c")
     assert qfile_res.exit_code == 0, _text(qfile_res)
     assert "#validate-worktree-handler" in _strip_ansi(qfile_res.stdout)
+
+
+def test_subdirectory_foreign_store_refusal_formats_cwd_relative_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refusing a sibling store from a subdirectory prints a cd hint executable from CWD."""
+    repo_a = tmp_path / "repo-a"
+    repo_b = tmp_path / "repo-b"
+    repo_a.mkdir()
+    repo_b.mkdir()
+    subprocess.run(["git", "init"], cwd=repo_a, check=True, capture_output=True)
+    _init(repo_a, monkeypatch)
+    _init(repo_b, monkeypatch)
+
+    pkg = repo_a / "packages" / "api"
+    pkg.mkdir(parents=True)
+    monkeypatch.chdir(pkg)
+
+    result = _run("query", "file", "../../../repo-b/x.py")
+
+    assert result.exit_code == 1
+    stderr = _strip_ansi(result.stderr)
+    assert "Error: ../../../repo-b/x.py belongs to the rules store at ../../../repo-b." in stderr
+    assert "Run: cd ../../../repo-b; mementic query file x.py" in stderr

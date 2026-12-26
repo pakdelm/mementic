@@ -882,8 +882,7 @@ def test_check_matches_untracked_file_and_skips_gitignored(
     _commit(repo, ".gitignore", "ignored/\n")
     _add_rule("API handlers validate inputs", "src/", rule_id="api-validate")
     _add_rule("Ignored dir rule", "ignored/", rule_id="ignored-rule")
-    _git(repo, "add", ".mementic")
-    _git(repo, "commit", "-q", "-m", "track rules")
+    _track_rules(repo)
 
     (repo / "src").mkdir()
     (repo / "src" / "new_handler.py").write_text("x = 1\n", encoding="utf-8")
@@ -930,8 +929,7 @@ def test_check_compact_scoped_and_global_sections(
     _commit(repo, "src/auth.py", "x = 1\n")
     _add_rule("Validate auth tokens", "src/auth.py", rule_id="validate-tokens")
     _add_rule("Prefer dataclasses for internal data", rule_id="use-dataclasses")
-    _git(repo, "add", ".mementic")
-    _git(repo, "commit", "-q", "-m", "track rules")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     result = _ok("check", "-c")
@@ -958,8 +956,7 @@ def test_check_compact_omits_empty_sections_and_emits_only_summary_when_empty(
     _commit(repo, "src/auth.py", "x = 1\n")
     _commit(repo, "docs/readme.md", "doc\n")
     _add_rule("Validate auth tokens", "src/auth.py", rule_id="validate-tokens")
-    _git(repo, "add", ".mementic")
-    _git(repo, "commit", "-q", "-m", "track rules")
+    _track_rules(repo)
 
     # Clean tree -> only summary line.
     clean_out = _strip_ansi(_ok("check", "--compact").stdout).strip()
@@ -979,8 +976,7 @@ def test_check_compact_omits_empty_sections_and_emits_only_summary_when_empty(
     # Global match only -> omits ### Scoped rules.
     (repo / "src" / "auth.py").write_text("x = 1\n", encoding="utf-8")
     _add_rule("Keep functions small", rule_id="small-functions")
-    _git(repo, "add", ".mementic")
-    _git(repo, "commit", "-q", "-m", "track global")
+    _track_rules(repo)
     global_only_out = _strip_ansi(_ok("check", "-c").stdout)
     assert "### Scoped rules" not in global_only_out
     assert "### Global rules" in global_only_out
@@ -1003,8 +999,7 @@ def test_check_compact_overflow_note_and_sanitize(
                 created_at=f"2026-01-{index:02d}",
             )
         )
-    _git(repo, "add", ".mementic")
-    _git(repo, "commit", "-q", "-m", "track globals")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     out = _strip_ansi(_ok("check", "-c").stdout)
@@ -1025,8 +1020,7 @@ def test_check_compact_does_not_import_rich(
     repo = _repo(tmp_path, monkeypatch)
     _commit(repo, "src/auth.py", "x = 1\n")
     _add_rule("Validate auth tokens", "src/auth.py", rule_id="validate-tokens")
-    _git(repo, "add", ".mementic")
-    _git(repo, "commit", "-q", "-m", "track rules")
+    _track_rules(repo)
     (repo / "src" / "auth.py").write_text("x = 2\n", encoding="utf-8")
 
     code = (
@@ -1046,3 +1040,27 @@ def test_check_compact_does_not_import_rich(
         timeout=60,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_check_in_nested_store_excludes_untracked_files_outside_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A nested package store only reports untracked files inside its own subtree."""
+    repo = _repo(tmp_path, monkeypatch)
+    pkg = repo / "packages" / "api"
+    pkg.mkdir(parents=True)
+    monkeypatch.chdir(pkg)
+    _ok("init")
+    _add_rule("API handlers validate inputs", "handler.py", rule_id="api-validate")
+    _git(repo, "add", "packages/api/.mementic", "packages/api/AGENTS.md")
+    _git(repo, "commit", "-q", "-m", "track nested store")
+
+    (repo / "outside.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "handler.py").write_text("y = 2\n", encoding="utf-8")
+
+    output = _strip_ansi(_ok("check", "-c").stdout)
+
+    assert "[mementic: 1 rules | 1 changed files]" in output
+    assert "api-validate" in output
+    assert "handler.py" in output
+    assert "outside.py" not in output

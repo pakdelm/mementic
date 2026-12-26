@@ -5,7 +5,6 @@ All checks are presence-only: no network calls, no inference.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,12 +12,11 @@ from typing import Literal
 
 from mementic.inject import GITIGNORE_MEMORY_DIR_HINT, START_MARKER, is_memory_dir_gitignored
 from mementic.models import Rule
-from mementic.paths import ProjectPaths
+from mementic.paths import ProjectPaths, is_url
 from mementic.paths import archive_dir as default_archive_dir
 from mementic.paths import rules_dir as default_rules_dir
 from mementic.store import RuleFormatError, RuleStore
 
-_URL_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _SCOPE_WARN_LIMIT: int = 3
 
 
@@ -57,7 +55,7 @@ def _scopes_item(base_dir: Path, active_rules: Sequence[Rule]) -> HealthItem:
     missing: list[tuple[str, str]] = []
     for rule in active_rules:
         for scope_path in rule.scope:
-            if _URL_PATTERN.match(scope_path):
+            if is_url(scope_path):
                 continue
             checked_scopes.add(scope_path)
             if not paths.entity_exists(scope_path):
@@ -65,10 +63,12 @@ def _scopes_item(base_dir: Path, active_rules: Sequence[Rule]) -> HealthItem:
     if not checked_scopes:
         return HealthItem(label="Scopes", status="ok", hint="No scoped rules.")
     if not missing:
+        count = len(checked_scopes)
+        hint = "1 scoped path exists." if count == 1 else f"All {count} scoped paths exist."
         return HealthItem(
             label="Scopes",
             status="ok",
-            hint=f"All {len(checked_scopes)} scoped paths exist.",
+            hint=hint,
         )
     preview = ", ".join(f"{rule_id}: {path}" for rule_id, path in missing[:_SCOPE_WARN_LIMIT])
     remaining = len(missing) - _SCOPE_WARN_LIMIT

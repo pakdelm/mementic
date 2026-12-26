@@ -191,6 +191,11 @@ def _looks_like_source_path(prefix: str) -> bool:
     return Path(prefix).suffix.lower() in _SOURCE_EXTENSIONS
 
 
+def is_url(raw: str) -> bool:
+    """Return True when ``raw`` starts with a URI scheme such as ``https://``."""
+    return _URL.match(raw) is not None
+
+
 def canonical_entity_path(
     base_dir: Path,
     raw: str,
@@ -214,7 +219,7 @@ def canonical_entity_path(
         ValueError: When a Windows drive-absolute path is used on POSIX.
     """
     cleaned = clean_entity_path(raw)
-    if _URL.match(cleaned):
+    if is_url(cleaned):
         return cleaned
     if _WINDOWS_DRIVE_RELATIVE.match(cleaned):
         return cleaned
@@ -386,18 +391,19 @@ class ForeignGraphPathError(ValueError):
     owning_dir: Path
     relative_path: str
 
-    def __init__(self, owning_dir: Path, target: Path, base_dir: Path) -> None:
-        """Build the refusal message for a target owned by another graph.
+    def __init__(self, owning_dir: Path, target: Path, display_base: Path) -> None:
+        """Build the refusal message for a target owned by another store.
 
         Args:
-            owning_dir: Absolute directory that owns the target's graph.
+            owning_dir: Absolute directory that owns the target's store.
             target: Normalized absolute target path.
-            base_dir: Directory that owns the current invocation's graph.
+            display_base: Directory used to render relative paths in the error
+                message (the caller's CWD when available, else ``base_dir``).
         """
         self.owning_dir = owning_dir
         self.relative_path = target.relative_to(owning_dir).as_posix()
-        owner_display = _cwd_relative_display(owning_dir, base_dir)
-        target_display = _cwd_relative_display(target, base_dir)
+        owner_display = _cwd_relative_display(owning_dir, display_base)
+        target_display = _cwd_relative_display(target, display_base)
         message = (
             f"{target_display} belongs to the rules store at {owner_display}.\n"
             f"Run: cd {owner_display}; mementic query file {self.relative_path}"
@@ -405,7 +411,7 @@ class ForeignGraphPathError(ValueError):
         super().__init__(message)
 
 
-@dataclass(frozen=True, kw_only=True, init=False)
+@dataclass(frozen=True, init=False)
 class ProjectPaths:
     """Resolved paths for one CLI invocation.
 
@@ -417,9 +423,7 @@ class ProjectPaths:
     base_dir: Path
     store_root: Path
     cwd: Path
-    _exists_cache: dict[str, bool] = field(
-        default_factory=dict, init=False, repr=False, compare=False
-    )
+    _exists_cache: dict[str, bool] = field(init=False, repr=False, compare=False)
 
     def __init__(
         self,
