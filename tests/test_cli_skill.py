@@ -49,15 +49,15 @@ def test_skill_install_default_creates_skill_without_graph(bare_dir: Path) -> No
     result = _run("skill", "install")
 
     assert result.exit_code == 0, result.output
-    target = bare_dir / ".agents" / "skills" / "mementic-extract" / "SKILL.md"
+    target = bare_dir / ".agents" / "skills" / "mementic-extract-repo" / "SKILL.md"
     assert target.is_file()
-    assert target.read_text(encoding="utf-8") == load_skill("mementic-extract")
+    assert target.read_text(encoding="utf-8") == load_skill("mementic-extract-repo")
     assert not (bare_dir / ".mementic").exists()
     assert not (bare_dir / "AGENTS.md").exists()
 
     output = _strip_ansi(result.stdout)
     assert "Mementic skills" in output
-    assert ".agents/skills/mementic-extract/SKILL.md" in output
+    assert ".agents/skills/mementic-extract-repo/SKILL.md" in output
     assert bare_dir.as_posix() not in output
 
 
@@ -65,7 +65,7 @@ def test_skill_install_is_idempotent(bare_dir: Path) -> None:
     """Running install a second time reports up to date and preserves file bytes."""
     first = _run("skill", "install")
     assert first.exit_code == 0, first.output
-    target = bare_dir / ".agents" / "skills" / "mementic-extract" / "SKILL.md"
+    target = bare_dir / ".agents" / "skills" / "mementic-extract-repo" / "SKILL.md"
     before_bytes = target.read_bytes()
 
     second = _run("skill", "install")
@@ -102,10 +102,10 @@ def test_skill_install_relative_dir(bare_dir: Path, raw_dir: str) -> None:
     result = _run("skill", "install", "-d", raw_dir)
 
     assert result.exit_code == 0, result.output
-    target = bare_dir / ".claude" / "skills" / "mementic-extract" / "SKILL.md"
+    target = bare_dir / ".claude" / "skills" / "mementic-extract-repo" / "SKILL.md"
     assert target.is_file()
     output = _strip_ansi(result.stdout)
-    assert ".claude/skills/mementic-extract/SKILL.md" in output
+    assert ".claude/skills/mementic-extract-repo/SKILL.md" in output
     assert bare_dir.as_posix() not in output
 
 
@@ -120,10 +120,10 @@ def test_skill_install_absolute_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     assert result.exit_code == 0, result.output
     normalized = Path(os.path.normpath(str(external)))
-    target = normalized / "mementic-extract" / "SKILL.md"
+    target = normalized / "mementic-extract-repo" / "SKILL.md"
     assert target.is_file()
     output = _strip_ansi(result.stdout)
-    assert f"{normalized.as_posix()}/mementic-extract/SKILL.md" in output
+    assert f"{normalized.as_posix()}/mementic-extract-repo/SKILL.md" in output
 
 
 def test_skill_install_expands_tilde(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -139,9 +139,9 @@ def test_skill_install_expands_tilde(tmp_path: Path, monkeypatch: pytest.MonkeyP
     result = _run("skill", "install", "-d", "~/.claude/skills")
 
     assert result.exit_code == 0, result.output
-    target = home_dir / ".claude" / "skills" / "mementic-extract" / "SKILL.md"
+    target = home_dir / ".claude" / "skills" / "mementic-extract-repo" / "SKILL.md"
     assert target.is_file()
-    assert target.read_text(encoding="utf-8") == load_skill("mementic-extract")
+    assert target.read_text(encoding="utf-8") == load_skill("mementic-extract-repo")
 
 
 @pytest.mark.parametrize("raw_dir", ["", "   ", "\t"])
@@ -274,9 +274,13 @@ def test_skill_install_help_documents_dir_examples() -> None:
     assert "--user" not in output
 
 
-def test_bundled_extract_skill_uses_unified_rule_cli() -> None:
-    """Bundled mementic-extract skill targets .mementic/rules/ and the unified Rule CLI."""
-    skill = load_skill("mementic-extract")
+def test_bundled_extract_repo_skill_uses_unified_rule_cli() -> None:
+    """Bundled mementic-extract-repo skill targets .mementic/rules/ and the unified Rule CLI."""
+    skill = load_skill("mementic-extract-repo")
+
+    assert "# Mementic Extract (Repo)" in skill
+    assert "`cd`" not in skill
+    assert "cd to" not in skill.lower()
 
     for expected in (
         ".mementic/rules/",

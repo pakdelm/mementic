@@ -45,7 +45,7 @@ _DOC_AND_TEMPLATE_PATHS: tuple[str, ...] = (
     "AGENTS.md",
     ".agent/rules/agy-adapters.md",
     "mementic/templates/enforcement.md",
-    "mementic/templates/skills/mementic-extract/SKILL.md",
+    "mementic/templates/skills/mementic-extract-repo/SKILL.md",
     "docker/sbx-mementic/README.md",
     "scripts/sbx_smoke.py",
     "tests/test_docker_contract.py",

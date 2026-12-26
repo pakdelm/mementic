@@ -1,10 +1,10 @@
 ---
-name: mementic-extract
+name: mementic-extract-repo
 description: Seed a Mementic rules store (.mementic/rules/) from repository ADRs, specs, architecture docs, and non-obvious code invariants with human review.
 ---
 <!-- managed by mementic skill install; local edits are overwritten -->
 
-# Mementic Extract
+# Mementic Extract (Repo)
 
 Seed a repository's Git-tracked Mementic rules store (`.mementic/rules/`) with
 lean, high-signal architectural rules and rejected alternatives using the
@@ -12,10 +12,10 @@ Mementic CLI.
 
 ## 1. Preflight
 
-1. Run every command from the directory that owns `.mementic/` (if your current
-   working directory is a subdirectory, `cd` to the project root first).
+1. Commands can be run from any directory inside the repository (Mementic
+   discovers `.mementic/rules/` up to the enclosing `.git` root).
 2. Check store state with `mementic status`. If no rules store exists yet,
-   initialize one first with `mementic init`.
+   initialize one from the repository root with `mementic init`.
 3. If the store already has entries, inspect live entries before proposing new
    ones so you do not create duplicates:
    - Small or medium store (<= 50 rules): run `mementic list -n 0 -c`.
