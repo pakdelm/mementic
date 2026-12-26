@@ -1,14 +1,14 @@
 <!-- mementic:start -->
-## Mementic (Required on Code Tasks)
+## Mementic: Required Workflow
 
 Architectural rules live in Git-tracked `.mementic/rules/`. Run `mementic`
 directly from any directory in the repo; `--scope` paths are relative to the
-store root owning `.mementic/`. Skip Mementic for non-code messages such as
-meta discussion, ops, or acks.
+store root owning `.mementic/`. Always use the `mementic` CLI to modify the
+rules store; never edit `.mementic/` files manually (reading is allowed).
 
-1. **Required: Query once.** Before the first code read, search, or decision of
-   a code task, run `mementic query -c <topic>`. Re-query only on an unrelated
-   domain switch or after context compaction.
+1. **Required: Query first.** Before reading code, making design decisions, or
+   discussing codebase architecture, run `mementic query -c <topic>`. Re-query
+   whenever moving to a new area or topic, or after context compaction.
 2. **Required: Check before done.** Follow active rules and rejected
    alternatives. Before reporting a code change done, run `mementic check -c`
    (or `mementic check --base <ref> -c` for committed branch work); it lists
@@ -19,9 +19,9 @@ meta discussion, ops, or acks.
    linter/type-checker rules. Check `mementic history` before re-proposing a
    retired rule, then propose exact text, why, and optional scope at task end
    via a brief Approve/Skip prompt, or list it in the final summary
-   without blocking in autonomous runs. Run commands only after approval or an
-   explicit user request, and pass optional `--scope` / `-e PATH` only for
-   file- or directory-scoped rules:
+   without blocking in autonomous runs. Modify the store via the `mementic` CLI
+   only after approval or an explicit user request, and pass optional
+   `--scope` / `-e PATH` only for file- or directory-scoped rules:
    - Active invariant: `mementic add "<statement>" --why "..."`
    - Ruled-out approach: `mementic reject "<proposal>" --why "..." --instead "..."`
      (use `mementic reject`, not `mementic add "Never ..."`)

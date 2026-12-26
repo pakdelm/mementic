@@ -51,7 +51,7 @@ def test_load_template_contains_markers() -> None:
 def test_load_template_contains_heading() -> None:
     """The loaded template contains the clean enforcement heading without shouting."""
     template = load_template()
-    assert "## Mementic (Required on Code Tasks)" in template.splitlines()
+    assert "## Mementic: Required Workflow" in template.splitlines()
     assert "HARD CONSTRAINT" not in template
 
 
@@ -114,9 +114,10 @@ def test_load_template_enforces_quiet_human_gated_contract() -> None:
     ):
         assert forbidden not in template, f"Unexpected stale wording: {forbidden}"
 
-    assert "1. **Required: Query once.**" in template
+    assert "1. **Required: Query first.**" in template
     assert "2. **Required: Check before done.**" in template
     assert "3. **Propose durable rules only.**" in template
+    assert "never edit `.mementic/` files manually (reading is allowed)" in template
     assert "Never write rules inline" in template
     assert "text, why," in template
     assert "optional scope" in template
@@ -199,7 +200,7 @@ def test_sync_appends_to_existing_preserving_user_content(tmp_path: Path) -> Non
     assert "Appended" in result
     content = md.read_text(encoding="utf-8")
     assert content.startswith("# My Project\n\nSome user rules.\n")
-    assert "## Mementic (Required on Code Tasks)" in content
+    assert "## Mementic: Required Workflow" in content
 
 
 def test_sync_replaces_between_markers_preserving_surrounding_content(

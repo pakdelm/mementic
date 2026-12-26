@@ -23,7 +23,7 @@ Mementic fixes that with a local CLI and a Git-tracked plain-text rules store
   `--instead` alternative, and optional `--scope`.
 
 `mementic init` adds a short instruction block to `AGENTS.md` (or another harness
-file via `--target PATH`, such as `CLAUDE.md` or `.cursor/rules/mementic.mdc`).
+file via `--target PATH`, such as `CLAUDE.md`).
 Before starting a task, your agent asks Mementic which rules apply; before
 wrapping up, it runs `mementic check -c` against `git diff` to see active rules
 and rejected alternatives for the changed files alongside repo-wide rules.
@@ -79,22 +79,20 @@ task, the answer comes from what the project wrote down:
   external service, no credentials, no telemetry.
 
 **Why not just `AGENTS.md` or `.claude/rules/`?** Hand-maintained instruction
-files mix prose across harnesses and silently accumulate stale advice, whereas
-Mementic keeps one vendor- and CI-agnostic store in `.mementic/rules/` synced
-via `mementic init --target`. Every active rule and first-class
-`kind: rejected` negative-space entry requires a `Why` rationale (and optional
-`--instead`), giving agents both what to follow and what not to re-propose.
-Built-in lifecycle commands (`mementic deprecate`, `mementic history`),
-stale-scope warnings in `mementic status`, and diff-time `mementic check -c`
-keep rules verifiable as the codebase evolves.
+files lock your rules to one harness, grow stale quietly, and get loaded in
+full on every turn. Mementic separates project knowledge from any single
+coding agent: one plain-text store in `.mementic/rules/` works identically
+across Claude Code, Codex, Cursor, and any other CLI-capable agent. Every
+decision captures *why* it exists—including approaches you explicitly ruled
+out so agents stop re-proposing them—and surfaces only the rules relevant to
+the task or diff, while built-in retirement and health checks keep the store
+current as the codebase evolves.
 
 ## Install
 
 ```bash
 uv tool install git+https://github.com/pakdelm/mementic.git
 ```
-
-Or with `pipx`: `pipx install git+https://github.com/pakdelm/mementic.git`.
 
 That installs the `mementic` binary (requires Python 3.11+). Upgrade later with
 `uv tool upgrade mementic`. Distribution is git-only (no PyPI package), with
@@ -139,9 +137,7 @@ mementic history
 `mementic init` also writes an enforcement section into `AGENTS.md` (or the file
 passed to `--target PATH`, creating parent directories and the file if needed
 and replacing only the `<!-- mementic:start -->` ... `<!-- mementic:end -->`
-block on re-runs). It does not modify `.gitignore`, and warns if `.gitignore`
-still ignores `.mementic/`, because `.mementic/rules/` is intended to be
-committed to Git.
+block on re-runs).
 
 Adding a duplicate slug fails cleanly rather than overwriting an existing rule
 (including slugs already archived in `.mementic/archive/`). Edit the Markdown
@@ -152,9 +148,8 @@ distinct slug.
 
 `mementic init` syncs the enforcement section into `AGENTS.md` by default, or
 into another harness instruction file with `--target PATH` (for example,
-`mementic init --target CLAUDE.md` or
-`mementic init --target .cursor/rules/mementic.mdc`, creating missing parent
-directories automatically). Any agent that reads the target file picks it up
+`mementic init --target CLAUDE.md`, creating missing parent directories
+automatically). Any agent that reads the target file picks it up
 automatically.
 
 Core commands agents use:
@@ -219,16 +214,16 @@ passed to `--target PATH`; see
 verbatim template):
 
 ```markdown
-## Mementic (Required on Code Tasks)
+## Mementic: Required Workflow
 
 Architectural rules live in Git-tracked `.mementic/rules/`. Run `mementic`
 directly from any directory in the repo; `--scope` paths are relative to the
-store root owning `.mementic/`. Skip Mementic for non-code messages such as
-meta discussion, ops, or acks.
+store root owning `.mementic/`. Always use the `mementic` CLI to modify the
+rules store; never edit `.mementic/` files manually (reading is allowed).
 
-1. **Required: Query once.** Before the first code read, search, or decision of
-   a code task, run `mementic query -c <topic>`. Re-query only on an unrelated
-   domain switch or after context compaction.
+1. **Required: Query first.** Before reading code, making design decisions, or
+   discussing codebase architecture, run `mementic query -c <topic>`. Re-query
+   whenever moving to a new area or topic, or after context compaction.
 2. **Required: Check before done.** Follow active rules and rejected
    alternatives. Before reporting a code change done, run `mementic check -c`
    (or `mementic check --base <ref> -c` for committed branch work); it lists
@@ -239,9 +234,9 @@ meta discussion, ops, or acks.
    linter/type-checker rules. Check `mementic history` before re-proposing a
    retired rule, then propose exact text, why, and optional scope at task end
    via a brief Approve/Skip prompt, or list it in the final summary
-   without blocking in autonomous runs. Run commands only after approval or an
-   explicit user request, and pass optional `--scope` / `-e PATH` only for
-   file- or directory-scoped rules:
+   without blocking in autonomous runs. Modify the store via the `mementic` CLI
+   only after approval or an explicit user request, and pass optional
+   `--scope` / `-e PATH` only for file- or directory-scoped rules:
    - Active invariant: `mementic add "<statement>" --why "..."`
    - Ruled-out approach: `mementic reject "<proposal>" --why "..." --instead "..."`
      (use `mementic reject`, not `mementic add "Never ..."`)
@@ -400,13 +395,6 @@ workload must provide `python3` (Docker's default agent templates do;
 `/c/...`.
 
 </details>
-
-## Testing v0.6?
-
-We would love feedback in [GitHub Issues](https://github.com/pakdelm/mementic/issues) or [GitHub Discussions](https://github.com/pakdelm/mementic/discussions) on three things:
-whether your agents follow the `mementic query -c` and `mementic check -c` workflow consistently,
-how high the signal-to-noise ratio of `mementic-extract` is on your repository,
-and where rules were missed or surfaced at the wrong time.
 
 ## Contributing
 
