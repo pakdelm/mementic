@@ -471,6 +471,33 @@ def test_sync_skills_preserves_siblings_and_extra_files(tmp_path: Path) -> None:
     assert (skills_dir / "mementic-extract" / "SKILL.md").exists()
 
 
+def test_sync_skills_leaves_legacy_mementic_extract_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pre-existing mementic-extract/SKILL.md is left byte-identical when absent from bundle."""
+    bundled = tmp_path / "bundled"
+    for name in ("b-skill", "a-skill"):
+        skill_dir = bundled / name
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(f"---\nname: {name}\n---\nbody\n", encoding="utf-8")
+
+    monkeypatch.setattr("mementic.inject._skills_root", lambda: bundled)
+
+    skills_dir = tmp_path / "skills"
+    legacy = skills_dir / "mementic-extract" / "SKILL.md"
+    legacy.parent.mkdir(parents=True)
+    legacy_bytes = b"---\nname: mementic-extract\n---\nlegacy user copy\n"
+    legacy.write_bytes(legacy_bytes)
+
+    messages = sync_skills(skills_dir, label=".agents/skills")
+
+    assert legacy.read_bytes() == legacy_bytes
+    assert messages == [
+        "Installed .agents/skills/a-skill/SKILL.md.",
+        "Installed .agents/skills/b-skill/SKILL.md.",
+    ]
+
+
 def test_sync_skills_warns_on_os_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Write OSErrors return a warning line instead of raising."""
     skills_dir = tmp_path / "write-fail"

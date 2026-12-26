@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner, Result
 
+import mementic.cli.skill as skill_mod
 from mementic.cli import app
-from mementic.inject import load_skill
+from mementic.inject import list_bundled_skills, load_skill
 
 _CONSOLE_WIDTH: int = 240
 _CONSOLE_ENV: dict[str, str] = {"COLUMNS": str(_CONSOLE_WIDTH)}
@@ -80,12 +83,15 @@ def test_skill_commands_do_not_mutate_existing_graph(bare_dir: Path) -> None:
     agents_md = bare_dir / "AGENTS.md"
     rules_before = sorted(p.name for p in rules_dir.iterdir())
     agents_before = agents_md.read_bytes()
+    first_skill = list_bundled_skills()[0]
 
     install_result = _run("skill", "install")
-    show_result = _run("skill", "show")
+    show_list_result = _run("skill", "show")
+    show_named_result = _run("skill", "show", first_skill)
 
     assert install_result.exit_code == 0, install_result.output
-    assert show_result.exit_code == 0, show_result.output
+    assert show_list_result.exit_code == 0, show_list_result.stderr
+    assert show_named_result.exit_code == 0, show_named_result.stderr
     assert sorted(p.name for p in rules_dir.iterdir()) == rules_before
     assert agents_md.read_bytes() == agents_before
 
@@ -167,21 +173,69 @@ def test_skill_install_warns_inside_panel_on_oserror(
     assert "Warning:" in output
 
 
-@pytest.mark.parametrize(
-    "args",
-    [("skill", "show"), ("skill", "show", "mementic-extract")],
-    ids=["default-name", "explicit-name"],
-)
-def test_skill_show_outputs_raw_skill_byte_for_byte(bare_dir: Path, args: tuple[str, ...]) -> None:
-    """skill show prints raw SKILL.md to stdout with no ANSI framing or graph setup."""
-    result = _run(*args)
+def test_skill_show_without_name_lists_available_skills_sorted(bare_dir: Path) -> None:
+    """skill show without NAME lists bundled skills one per line without creating files."""
+    result = _run("skill", "show")
 
     assert result.exit_code == 0, result.stderr
-    assert result.stdout == load_skill("mementic-extract")
+    assert result.stdout.splitlines() == list_bundled_skills()
     assert "\x1b[" not in result.stdout
     assert result.stderr == ""
     assert not (bare_dir / ".mementic").exists()
     assert not (bare_dir / "AGENTS.md").exists()
+
+
+def test_skill_show_without_name_when_empty_prints_nothing(
+    bare_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """skill show exits 0 and prints nothing when no bundled skills exist."""
+    monkeypatch.setattr("mementic.cli.skill.list_bundled_skills", list)
+
+    result = _run("skill", "show")
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == ""
+    assert result.stderr == ""
+    assert not (bare_dir / ".mementic").exists()
+    assert not (bare_dir / "AGENTS.md").exists()
+
+
+def test_skill_show_with_name_outputs_raw_skill_byte_for_byte(bare_dir: Path) -> None:
+    """skill show <name> prints raw SKILL.md to stdout with no ANSI framing or graph setup."""
+    skills = list_bundled_skills()
+    assert skills
+
+    for name in skills:
+        result = _run("skill", "show", name)
+
+        assert result.exit_code == 0, result.stderr
+        assert result.stdout == load_skill(name)
+        assert "\x1b[" not in result.stdout
+        assert result.stderr == ""
+        assert not (bare_dir / ".mementic").exists()
+        assert not (bare_dir / "AGENTS.md").exists()
+
+
+def test_skill_show_does_not_import_rich() -> None:
+    """Neither skill show listing nor skill show <name> imports Rich or mementic.console."""
+    first_skill = list_bundled_skills()[0]
+    for argv in (["skill", "show"], ["skill", "show", first_skill]):
+        code = (
+            "import sys\n"
+            "from typer.testing import CliRunner\n"
+            "from mementic.cli import app\n"
+            f"result = CliRunner().invoke(app, {argv!r})\n"
+            "assert result.exit_code == 0, result.stderr\n"
+            "assert 'rich' not in sys.modules, 'rich was imported'\n"
+            "assert 'mementic.console' not in sys.modules, 'mementic.console was imported'\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, f"{argv}: {result.stderr}"
 
 
 def test_skill_show_unknown_name_exits_2_naming_available(bare_dir: Path) -> None:
@@ -191,7 +245,9 @@ def test_skill_show_unknown_name_exits_2_naming_available(bare_dir: Path) -> Non
     assert result.exit_code == 2
     assert result.stdout == ""
     assert "unknown-skill" in result.stderr
-    assert "mementic-extract" in result.stderr
+    for skill_name in list_bundled_skills():
+        assert skill_name in result.stderr
+    assert not hasattr(skill_mod, "DEFAULT_SKILL_NAME")
 
 
 def test_skill_help_lists_subcommands() -> None:
