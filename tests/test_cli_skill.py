@@ -61,12 +61,12 @@ def test_skill_install_default_creates_skill_without_graph(bare_dir: Path) -> No
     assert bare_dir.as_posix() not in output
 
 
-def test_skill_install_default_creates_all_skills_without_graph(bare_dir: Path) -> None:
-    """Default install writes both repo and session extract skills without graph state."""
+def test_skill_install_default_creates_all_bundled_skills_without_graph(bare_dir: Path) -> None:
+    """Default install writes all bundled skills without graph state."""
     result = _run("skill", "install")
 
     assert result.exit_code == 0, result.output
-    expected_names = ["mementic-extract-repo", "mementic-extract-session"]
+    expected_names = ["mementic-extract-repo", "mementic-extract-session", "mementic-verify"]
     output = _strip_ansi(result.stdout)
     for name in expected_names:
         target = bare_dir / ".agents" / "skills" / name / "SKILL.md"
@@ -367,3 +367,76 @@ def test_bundled_extract_session_skill_contract() -> None:
         "mementic log",
     ):
         assert legacy not in skill, f"legacy term {legacy!r} still present in session SKILL.md"
+
+
+def test_skill_show_verify_outputs_raw_skill_without_rich(bare_dir: Path) -> None:
+    """skill show mementic-verify prints raw SKILL.md without importing Rich or creating files."""
+    result = _run("skill", "show", "mementic-verify")
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == load_skill("mementic-verify")
+    assert "\x1b[" not in result.stdout
+    assert result.stderr == ""
+    assert not (bare_dir / ".mementic").exists()
+    assert not (bare_dir / "AGENTS.md").exists()
+
+    code = (
+        "import sys\n"
+        "from typer.testing import CliRunner\n"
+        "from mementic.cli import app\n"
+        "result = CliRunner().invoke(app, ['skill', 'show', 'mementic-verify'])\n"
+        "assert result.exit_code == 0, result.stderr\n"
+        "assert 'rich' not in sys.modules, 'rich was imported'\n"
+        "assert 'mementic.console' not in sys.modules, 'mementic.console was imported'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_bundled_verify_skill_contract() -> None:
+    """Bundled mementic-verify skill defines read-only audit, fallbacks, and compact report."""
+    skill = load_skill("mementic-verify")
+
+    assert "# Mementic Verify" in skill
+    assert "read-only" in skill.lower()
+    assert "nitpick" in skill.lower()
+
+    for expected in (
+        "Compliance Report",
+        "Why",
+        "Instead",
+        "scope",
+        "origin/main",
+        "main",
+        "master",
+        "--base",
+        "git merge-base",
+        "0 rules, 0 rejected",
+        "[WARN]",
+    ):
+        assert expected in skill, f"missing expected instruction {expected!r} in verify SKILL.md"
+
+    for legacy in (
+        "graph.db",
+        "Decision",
+        "Constraint",
+        "add decision",
+        "add constraint",
+        "list decisions",
+        "list constraints",
+        "--replaced-by",
+        "--decision-id",
+        "--decisions",
+        "--entity",
+        "`-d`",
+        "-d ",
+        "mementic log",
+        "mcp",
+        "regex",
+    ):
+        assert legacy not in skill, f"legacy term {legacy!r} still present in verify SKILL.md"
