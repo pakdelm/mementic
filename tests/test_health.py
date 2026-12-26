@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from mementic.health import HealthItem, check_rules_health
 from mementic.inject import START_MARKER, sync_enforcement
 from mementic.models import Rule
@@ -48,12 +50,13 @@ def test_check_rules_health_reports_counts_and_healthy_checks(tmp_path: Path) ->
 
     items = check_rules_health(tmp_path)
 
-    assert len(items) == 3
+    assert len(items) == 4
     by_label = {item.label: item for item in items}
     assert by_label["Rules"].status == "ok"
     assert "1 rules" in by_label["Rules"].hint
     assert "1 rejected" in by_label["Rules"].hint
     assert "1 archived" in by_label["Rules"].hint
+    assert by_label["Scopes"].status == "ok"
     assert by_label["Gitignore"].status == "ok"
     assert by_label["Instructions"].status == "ok"
 
@@ -90,3 +93,133 @@ def test_check_rules_health_fails_on_missing_rules_dir_or_malformed_file(tmp_pat
     by_label = {item.label: item for item in malformed_items}
     assert by_label["Rules"].status == "fail"
     assert "broken.md" in by_label["Rules"].hint
+
+
+def test_check_rules_health_scopes_ok_and_ignores_archived_missing_scopes(
+    tmp_path: Path,
+) -> None:
+    """Valid active scopes and URLs report ok, while missing archived scopes are ignored."""
+    rules_dir = tmp_path / ".mementic" / "rules"
+    archive_dir = tmp_path / ".mementic" / "archive"
+    rules_dir.mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    store = RuleStore(rules_dir, archive_dir)
+    store.write_rule(
+        Rule(
+            id="active-valid",
+            kind="rule",
+            statement="App rule",
+            why="Keep valid.",
+            created_at="2026-12-23",
+            scope=["src/app.py", "https://example.com/spec"],
+        )
+    )
+    store.write_rule(
+        Rule(
+            id="archived-stale",
+            kind="rule",
+            statement="Old rule",
+            why="Retired.",
+            created_at="2026-12-20",
+            scope=["src/deleted.py"],
+        )
+    )
+    store.archive_rule("archived-stale", deprecated_at="2026-12-23", reason="obsolete")
+    sync_enforcement(tmp_path / "AGENTS.md")
+
+    items = check_rules_health(tmp_path)
+    by_label = {item.label: item for item in items}
+
+    assert [item.label for item in items] == ["Rules", "Scopes", "Gitignore", "Instructions"]
+    assert by_label["Scopes"].status == "ok"
+    assert "1" in by_label["Scopes"].hint
+
+
+def test_check_rules_health_scopes_warns_and_truncates_beyond_three(tmp_path: Path) -> None:
+    """Missing active scope paths emit status='warn' naming up to 3 items plus (+N more)."""
+    rules_dir = tmp_path / ".mementic" / "rules"
+    archive_dir = tmp_path / ".mementic" / "archive"
+    rules_dir.mkdir(parents=True)
+    store = RuleStore(rules_dir, archive_dir)
+    for index in range(1, 6):
+        store.write_rule(
+            Rule(
+                id=f"rule-{index}",
+                kind="rule",
+                statement=f"Rule {index}",
+                why="Reason.",
+                created_at="2026-12-23",
+                scope=[f"src/missing_{index}.py"],
+            )
+        )
+    sync_enforcement(tmp_path / "AGENTS.md")
+
+    items = check_rules_health(tmp_path)
+    by_label = {item.label: item for item in items}
+
+    assert by_label["Scopes"].status == "warn"
+    hint = by_label["Scopes"].hint
+    assert "rule-1: src/missing_1.py" in hint
+    assert "rule-2: src/missing_2.py" in hint
+    assert "rule-3: src/missing_3.py" in hint
+    assert "rule-4: src/missing_4.py" not in hint
+    assert "+2 more" in hint
+
+
+def test_check_rules_health_omits_scopes_when_rules_fail(tmp_path: Path) -> None:
+    """Missing or malformed .mementic/rules/ omits Scopes so errors are not duplicated."""
+    missing_items = check_rules_health(tmp_path)
+    assert [item.label for item in missing_items] == ["Rules", "Gitignore", "Instructions"]
+
+    rules_dir = tmp_path / ".mementic" / "rules"
+    rules_dir.mkdir(parents=True)
+    (rules_dir / "broken.md").write_text("not frontmatter\n", encoding="utf-8")
+
+    malformed_items = check_rules_health(tmp_path)
+    assert [item.label for item in malformed_items] == ["Rules", "Gitignore", "Instructions"]
+
+
+def test_check_rules_health_loads_active_rules_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check_rules_health reads active rules at most once per invocation."""
+    rules_dir = tmp_path / ".mementic" / "rules"
+    archive_dir = tmp_path / ".mementic" / "archive"
+    rules_dir.mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    store = RuleStore(rules_dir, archive_dir)
+    store.write_rule(
+        Rule(
+            id="active-valid",
+            kind="rule",
+            statement="App rule",
+            why="Keep valid.",
+            created_at="2026-12-23",
+            scope=["src/app.py"],
+        )
+    )
+    sync_enforcement(tmp_path / "AGENTS.md")
+
+    active_calls = 0
+    real_list_rules = RuleStore.list_rules
+
+    def _counting_list_rules(
+        self: RuleStore,
+        *,
+        archived: bool = False,
+        kind: str | None = None,
+    ) -> list[Rule]:
+        nonlocal active_calls
+        if not archived:
+            active_calls += 1
+        return real_list_rules(self, archived=archived, kind=kind)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(RuleStore, "list_rules", _counting_list_rules)
+
+    items = check_rules_health(tmp_path)
+
+    assert active_calls == 1
+    assert any(item.label == "Scopes" and item.status == "ok" for item in items)

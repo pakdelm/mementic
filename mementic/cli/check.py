@@ -2,23 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import typer
 
 from mementic.cli import context
-from mementic.cli.views import format_rule_detail_cell
-from mementic.console import (
-    COLOR_DIM,
-    COLOR_ID,
-    console,
-    escape,
-    panel,
-    table,
-    text,
-)
+from mementic.context import format_rule_line
 from mementic.git import ChangedFile, GitDiffError, NotAWorkTreeError, changed_files
 from mementic.models import Rule
 from mementic.paths import ForeignGraphPathError, ProjectPaths
 from mementic.store import RuleFormatError
+from mementic.text import sanitize
 
 CHECK_GLOBAL_LIMIT: int = 25
 
@@ -56,7 +50,7 @@ def _query_path(paths: ProjectPaths, reported: str) -> str:
         The canonical entity path, or ``reported`` for a nested store's path.
     """
     try:
-        return paths.canonical_entity_path(reported)
+        return paths.resolve_store_path(reported)
     except ForeignGraphPathError:
         return reported
 
@@ -121,13 +115,97 @@ def _sort_pathless_newest_first(rules: list[Rule]) -> list[Rule]:
     return ordered
 
 
-def _rule_row(rule: Rule, scope: str) -> list[str]:
-    """Build one table row for a path-scoped or global rule."""
-    return [
-        format_rule_detail_cell(rule),
-        escape(rule.id),
-        escape(scope),
-    ]
+def _render_check_compact(
+    bound_matches: list[tuple[Rule, list[str]]],
+    shown_pathless: list[Rule],
+    *,
+    omitted_pathless: int,
+    labels: dict[str, str],
+    path_exists: Callable[[str], bool],
+) -> str:
+    """Format matched scoped and global rules as plain Markdown sections."""
+    sections: list[str] = []
+    if bound_matches:
+        scoped_lines = ["### Scoped rules"]
+        for rule, matched_paths in bound_matches:
+            line = format_rule_line(rule, path_exists=path_exists)
+            matched_label = _changed_files_cell(matched_paths, labels)
+            scoped_lines.append(f"{line} (matched: {matched_label})")
+        sections.append("\n".join(scoped_lines))
+
+    if shown_pathless:
+        global_lines = ["### Global rules"]
+        global_lines.extend(format_rule_line(rule) for rule in shown_pathless)
+        if omitted_pathless > 0:
+            global_lines.append(_overflow_note(omitted_pathless))
+        sections.append("\n".join(global_lines))
+
+    return "\n\n".join(sections)
+
+
+def _render_check_rich(
+    *,
+    changes: list[ChangedFile],
+    total_shown: int,
+    bound_matches: list[tuple[Rule, list[str]]],
+    shown_pathless: list[Rule],
+    omitted_pathless: int,
+    labels: dict[str, str],
+) -> None:
+    """Render ``mementic check`` output using Rich panels and tables."""
+    from mementic.cli.views import format_rule_detail_cell
+    from mementic.console import (
+        COLOR_DIM,
+        COLOR_ID,
+        console,
+        escape,
+        panel,
+        table,
+        text,
+    )
+
+    typer.echo(_DISCLAIMER)
+
+    if not changes:
+        console.print(text("No changed files to check."))
+        return
+    if total_shown == 0:
+        console.print(text(_EMPTY_MATCHES))
+        return
+
+    check_table = table()
+    check_table.add_column(_COL_RULE, overflow="fold")
+    check_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
+    check_table.add_column(
+        _COL_SCOPE,
+        style=COLOR_DIM,
+        overflow="fold",
+    )
+    for rule, matched_paths in bound_matches:
+        check_table.add_row(
+            format_rule_detail_cell(rule),
+            escape(rule.id),
+            escape(_changed_files_cell(matched_paths, labels)),
+        )
+    for rule in shown_pathless:
+        check_table.add_row(
+            format_rule_detail_cell(rule),
+            escape(rule.id),
+            escape(_SCOPE_GLOBAL),
+        )
+
+    panel_title = _PANEL_TITLE_FORMAT.format(count=total_shown)
+    if omitted_pathless > 0:
+        overflow_note = _overflow_note(omitted_pathless)
+        console.print(
+            panel(
+                check_table,
+                text(f"[{COLOR_DIM}]{escape(overflow_note)}[/]"),
+                title=panel_title,
+            )
+        )
+    else:
+        console.print(panel(check_table, title=panel_title))
 
 
 def check(
@@ -140,12 +218,18 @@ def check(
             "on the branch is included; default is uncommitted changes only"
         ),
     ),
+    compact: bool = typer.Option(
+        False,
+        "--compact",
+        "-c",
+        help="Agent-friendly output: summary line plus plain Markdown rule list",
+    ),
 ) -> None:
     """List the live rules (and rejected alternatives) that apply to git diff.
 
     ``--base`` widens the diff to the merge-base with REF, so work committed
     on the branch is listed alongside uncommitted edits; without it only
-    uncommitted changes to tracked files appear.
+    uncommitted changes to tracked files and untracked non-ignored files appear.
 
     Informational only: the listing never fails because a rule matches. A
     missing rules store, a root outside a Git work tree, or an unreadable
@@ -192,37 +276,26 @@ def check(
 
     changed_label = f"{len(changes)} changed files" if changes else _NO_CHANGED_FILES
     typer.echo(_SUMMARY_FORMAT.format(rules=total_shown, changed=changed_label))
-    typer.echo(_DISCLAIMER)
-
-    if not changes:
-        console.print(text("No changed files to check."))
-        return
-    if total_shown == 0:
-        console.print(text(_EMPTY_MATCHES))
-        return
-
-    check_table = table()
-    check_table.add_column(_COL_RULE, overflow="fold")
-    check_table.add_column(_COL_ID, style=COLOR_ID, overflow="fold")
-    check_table.add_column(
-        _COL_SCOPE,
-        style=COLOR_DIM,
-        overflow="fold",
-    )
-    for rule, matched_paths in bound_matches:
-        check_table.add_row(*_rule_row(rule, _changed_files_cell(matched_paths, labels)))
-    for rule in shown_pathless:
-        check_table.add_row(*_rule_row(rule, _SCOPE_GLOBAL))
-
-    panel_title = _PANEL_TITLE_FORMAT.format(count=total_shown)
-    if omitted_pathless > 0:
-        overflow_note = _overflow_note(omitted_pathless)
-        console.print(
-            panel(
-                check_table,
-                text(f"[{COLOR_DIM}]{escape(overflow_note)}[/]"),
-                title=panel_title,
+    if compact:
+        if changes and total_shown > 0:
+            typer.echo(
+                sanitize(
+                    _render_check_compact(
+                        bound_matches,
+                        shown_pathless,
+                        omitted_pathless=omitted_pathless,
+                        labels=labels,
+                        path_exists=paths.entity_exists,
+                    )
+                )
             )
-        )
-    else:
-        console.print(panel(check_table, title=panel_title))
+        return
+
+    _render_check_rich(
+        changes=changes,
+        total_shown=total_shown,
+        bound_matches=bound_matches,
+        shown_pathless=shown_pathless,
+        omitted_pathless=omitted_pathless,
+        labels=labels,
+    )

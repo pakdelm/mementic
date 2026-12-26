@@ -34,10 +34,10 @@ def init(
     Creates ``.mementic/rules/`` when missing (idempotent) and syncs the
     enforcement section in ``AGENTS.md``. ``--rules-only`` skips the
     ``AGENTS.md`` sync. Does not modify ``.gitignore``; warns if
-    ``.gitignore`` still ignores ``.mementic/``. The rules store is
-    CWD-local: subdirectories do not see it.
+    ``.gitignore`` still ignores ``.mementic/``. Always initializes in CWD
+    without walking up to an ancestor store.
     """
-    paths = context.resolve_paths()
+    paths = context.resolve_paths(walk_up=False)
     created = not paths.rules_dir.is_dir()
     if created:
         try:

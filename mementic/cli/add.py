@@ -31,7 +31,9 @@ def add(
     paths = context.resolve_paths()
     with context.resolve_store(paths) as store:
         try:
-            rule, written_path = RuleWriter(store, base_dir=paths.base_dir).add_rule(
+            rule, written_path = RuleWriter(
+                store, base_dir=paths.base_dir, input_dir=paths.cwd
+            ).add_rule(
                 statement,
                 why=why,
                 scope=scope or (),
@@ -67,7 +69,9 @@ def reject(
     paths = context.resolve_paths()
     with context.resolve_store(paths) as store:
         try:
-            rule, written_path = RuleWriter(store, base_dir=paths.base_dir).reject_rule(
+            rule, written_path = RuleWriter(
+                store, base_dir=paths.base_dir, input_dir=paths.cwd
+            ).reject_rule(
                 proposal,
                 why=why,
                 instead=instead,

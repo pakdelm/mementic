@@ -26,6 +26,25 @@ _DIFF_BASE_ARGS: tuple[str, ...] = (
     "-z",
     "-M",
 )
+_DIFF_CACHED_ARGS: tuple[str, ...] = (
+    "-c",
+    "core.hooksPath=",
+    "diff",
+    "--cached",
+    "--relative",
+    "--name-status",
+    "-z",
+    "-M",
+    "--",
+)
+_LS_FILES_UNTRACKED_ARGS: tuple[str, ...] = (
+    "-c",
+    "core.hooksPath=",
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "-z",
+)
 
 
 class GitDiffError(RuntimeError):
@@ -38,11 +57,11 @@ class NotAWorkTreeError(GitDiffError):
 
 @dataclass(frozen=True, kw_only=True)
 class ChangedFile:
-    """One changed path reported by ``git diff --name-status``.
+    """One changed path reported by Git diff or untracked-file listing.
 
     Attributes:
-        status: Git name-status letter: ``A``, ``M``, ``D``, ``R``, ``C``,
-            ``T``, or ``U``.
+        status: Git status letter: ``A``, ``M``, ``D``, ``R``, ``C``,
+            ``T``, ``U``, or ``?`` for untracked non-ignored files.
         path: Destination path, POSIX form, relative to the directory the
             diff ran from.
         previous_path: Source path for renames and copies, else ``None``.
@@ -71,32 +90,42 @@ def is_git_work_tree(directory: Path) -> bool:
 
 
 def changed_files(directory: Path, *, base: str | None = None) -> list[ChangedFile]:
-    """List paths changed since the diff point, relative to ``directory``.
+    """List paths changed since the diff point plus untracked files, relative to ``directory``.
 
-    The diff point is ``HEAD`` unless ``base`` is given, in which case it is
-    the merge-base of ``base`` and ``HEAD``. Staged and working-tree changes
-    are both reported, renames are detected, and paths outside ``directory``
-    are excluded. An untracked file is not a change and does not appear.
+    When ``HEAD`` exists, the diff point is ``HEAD`` unless ``base`` is given,
+    in which case it is the merge-base of ``base`` and ``HEAD``. On a 0-commit
+    repository with ``base=None``, staged paths are combined with untracked
+    non-ignored files. Untracked non-ignored files are included with status
+    ``"?"`` and deduplicated against diff results in deterministic order;
+    ignored files are excluded.
 
     Args:
         directory: Directory to run Git in; returned paths are relative to it.
         base: Ref whose merge-base with ``HEAD`` becomes the diff point, so
             committed branch work appears next to uncommitted edits. ``None``
-            diffs against ``HEAD`` alone.
+            diffs against ``HEAD`` (or staged entries on a 0-commit repo).
 
     Returns:
-        One entry per changed path, in the order Git reports them.
+        One entry per changed or untracked path in deterministic order.
 
     Raises:
         NotAWorkTreeError: When ``directory`` is not a Git work tree.
-        GitDiffError: When ``directory`` has no commits yet, ``base`` cannot be
-            resolved to a merge-base, or the diff cannot be read.
+        GitDiffError: When ``base`` cannot be resolved to a merge-base
+            (including on a 0-commit repository) or Git commands fail.
     """
     _require_work_tree(directory)
-    _require_head_commit(directory)
-    diff_point = _resolve_diff_point(directory, base)
-    raw_diff = _diff_name_status(directory, diff_point)
-    return _parse_name_status(raw_diff)
+    if _has_head_commit(directory):
+        diff_point = _resolve_diff_point(directory, base)
+        raw_diff = _diff_name_status(directory, diff_point)
+    elif base is not None:
+        raise GitDiffError(
+            f"cannot resolve a merge-base with {base} in {directory}: repository has no commits yet"
+        )
+    else:
+        raw_diff = _diff_cached_name_status(directory)
+    diff_changes = _parse_name_status(raw_diff)
+    untracked = _untracked_paths(directory)
+    return _merge_changes(diff_changes, untracked)
 
 
 def _require_work_tree(directory: Path) -> None:
@@ -106,11 +135,10 @@ def _require_work_tree(directory: Path) -> None:
         raise NotAWorkTreeError(f"{directory} is not a Git work tree; cannot read changes")
 
 
-def _require_head_commit(directory: Path) -> None:
-    """Raise ``GitDiffError`` when ``directory`` has no commits yet."""
+def _has_head_commit(directory: Path) -> bool:
+    """Return True when ``directory`` has a resolvable ``HEAD`` commit."""
     result = _run_git(["rev-parse", "--verify", "--quiet", "HEAD"], directory)
-    if result.returncode != 0:
-        raise GitDiffError(f"{directory} has no commits; there is nothing to diff against")
+    return result.returncode == 0
 
 
 def _resolve_diff_point(directory: Path, base: str | None) -> str:
@@ -134,6 +162,38 @@ def _diff_name_status(directory: Path, diff_point: str) -> bytes:
         detail = _decode(result.stderr).strip()
         raise GitDiffError(f"cannot read changes in {directory}: {detail}")
     return result.stdout
+
+
+def _diff_cached_name_status(directory: Path) -> bytes:
+    """Run ``git diff --cached --name-status -z`` for a 0-commit repository."""
+    result = _run_git([*_DIFF_CACHED_ARGS], directory)
+    if result.returncode != 0:
+        detail = _decode(result.stderr).strip()
+        raise GitDiffError(f"cannot read staged changes in {directory}: {detail}")
+    return result.stdout
+
+
+def _untracked_paths(directory: Path) -> list[str]:
+    """Return untracked non-ignored POSIX paths relative to ``directory``."""
+    result = _run_git([*_LS_FILES_UNTRACKED_ARGS], directory)
+    if result.returncode != 0:
+        detail = _decode(result.stderr).strip()
+        raise GitDiffError(f"cannot list untracked files in {directory}: {detail}")
+    if not result.stdout:
+        return []
+    return [token for token in _split_nul_fields(result.stdout) if token]
+
+
+def _merge_changes(diff_changes: list[ChangedFile], untracked: list[str]) -> list[ChangedFile]:
+    """Combine diff results and untracked paths in deterministic order without duplicates."""
+    merged = list(diff_changes)
+    seen_paths = {change.path for change in diff_changes}
+    for path in untracked:
+        if path in seen_paths:
+            continue
+        seen_paths.add(path)
+        merged.append(ChangedFile(status="?", path=path))
+    return merged
 
 
 def _run_git(args: list[str], directory: Path) -> subprocess.CompletedProcess[bytes]:

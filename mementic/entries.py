@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mementic.models import Rule, RuleKind
-from mementic.paths import canonical_entity_path
+from mementic.paths import resolve_store_path
 from mementic.refs import resolve_rule_refs
 from mementic.store import RuleStore
 from mementic.text import slugify
@@ -41,13 +41,20 @@ def _utc_today() -> str:
     return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
 
 
-def _validate_scope_paths(scope: Sequence[str], base_dir: Path | None) -> list[str]:
+def _validate_scope_paths(
+    scope: Sequence[str],
+    base_dir: Path | None,
+    *,
+    input_dir: Path | None = None,
+) -> list[str]:
     """Validate, normalize, and deduplicate scope paths for a rule write.
 
     Args:
         scope: Raw scope paths supplied by the caller.
         base_dir: Optional repository anchor used to canonicalize paths and
             refuse foreign-store paths.
+        input_dir: Optional working directory relative ``scope`` inputs
+            originate from. Defaults to ``base_dir``.
 
     Returns:
         Deduplicated normalized POSIX scope paths in caller order.
@@ -64,7 +71,7 @@ def _validate_scope_paths(scope: Sequence[str], base_dir: Path | None) -> list[s
             raise ValueError(INVALID_SCOPE_PATH_MESSAGE)
         had_trailing_slash = stripped.endswith(("/", "\\"))
         if base_dir is not None:
-            canonical = canonical_entity_path(base_dir, stripped)
+            canonical = resolve_store_path(base_dir, stripped, input_dir=input_dir)
         else:
             canonical = posixpath.normpath(stripped.replace("\\", "/"))
         if canonical in ("", "."):
@@ -78,16 +85,25 @@ def _validate_scope_paths(scope: Sequence[str], base_dir: Path | None) -> list[s
 class RuleWriter:
     """Write and archive plain-text rules against a :class:`RuleStore`."""
 
-    def __init__(self, store: RuleStore, base_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        store: RuleStore,
+        base_dir: Path | None = None,
+        *,
+        input_dir: Path | None = None,
+    ) -> None:
         """Initialize the writer with a target store and optional path anchor.
 
         Args:
             store: Plain-text :class:`RuleStore` to write and archive rules in.
             base_dir: Optional project root used to validate and canonicalize
                 ``scope`` paths against foreign stores.
+            input_dir: Optional working directory relative ``scope`` inputs
+                originate from. Defaults to ``base_dir``.
         """
         self._store = store
         self._base_dir = base_dir
+        self._input_dir = input_dir
 
     def add_rule(
         self,
@@ -229,7 +245,7 @@ class RuleWriter:
         clean_why = why.strip()
         if not clean_why:
             raise ValueError("--why rationale cannot be empty")
-        validated_scope = _validate_scope_paths(scope, self._base_dir)
+        validated_scope = _validate_scope_paths(scope, self._base_dir, input_dir=self._input_dir)
 
         if rule_id is not None:
             slug = slugify(rule_id, max_length=RULE_ID_MAX_LENGTH)

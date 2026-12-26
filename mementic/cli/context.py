@@ -10,13 +10,13 @@ from mementic.store import RuleFormatError, RuleStore
 DEFAULT_PAGE_SIZE: int = 20
 
 
-def resolve_paths() -> ProjectPaths:
+def resolve_paths(*, walk_up: bool = True) -> ProjectPaths:
     """Resolve project and store paths for this invocation."""
-    return ProjectPaths.from_cwd()
+    return ProjectPaths.from_cwd(walk_up=walk_up)
 
 
 def resolve_store(paths: ProjectPaths | None = None) -> RuleStore:
-    """Open the CWD plain-text rules store.
+    """Open the resolved plain-text rules store.
 
     Exits cleanly when ``.mementic/rules/`` is missing so read/write commands
     do not silently create a store. ``mementic init`` is the only creation path.

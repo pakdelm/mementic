@@ -275,7 +275,7 @@ def test_fresh_repo_end_to_end_workflow(
     assert "[WARN]" not in status_out
     assert "[FAIL]" not in status_out
     assert "3 rules, 1 rejected, 0 archived" in status_out
-    assert "3/3 checks passed" in status_out
+    assert "4/4 checks passed" in status_out
 
     list_default = _ok("list")
     assert "stateless-api-handlers" in list_default
@@ -448,7 +448,7 @@ def test_upgraded_05x_repo_workflow(
     assert "[WARN]" in warn_status
     assert "[FAIL]" not in warn_status
     assert "2 rules, 0 rejected, 2 archived" in warn_status
-    assert "2/3 checks passed" in warn_status
+    assert "3/4 checks passed" in warn_status
 
     gitignore.write_text("/.mementic/graph.db*\n", encoding="utf-8")
     _ok("init")
@@ -461,7 +461,7 @@ def test_upgraded_05x_repo_workflow(
     assert "[OK]" in clean_status
     assert "[WARN]" not in clean_status
     assert "[FAIL]" not in clean_status
-    assert "3/3 checks passed" in clean_status
+    assert "4/4 checks passed" in clean_status
 
     query_out = _ok("query", "-c", "token-bucket", "limiter")
     assert "use-token-bucket-limiter" in query_out
@@ -553,7 +553,7 @@ def test_linked_git_worktree_workflow(
 
     status_out = _ok("status")
     assert "2 rules, 1 rejected, 1 archived" in status_out
-    assert "3/3 checks passed" in status_out
+    assert "4/4 checks passed" in status_out
 
     query_out = _ok("query", "-c", "deterministic", "service")
     assert "deterministic-service-handlers" in query_out

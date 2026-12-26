@@ -176,13 +176,14 @@ def test_changed_files_raises_not_a_work_tree_error(
 
 
 def test_changed_files_raises_git_diff_error_without_commits(tmp_path: Path) -> None:
-    """A repository with no commits has nothing to diff against."""
+    """A 0-commit repository returns empty when clean and errors when --base is given."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
 
-    with pytest.raises(GitDiffError, match="no commits"):
-        changed_files(repo)
+    assert changed_files(repo) == []
+    with pytest.raises(GitDiffError, match="merge-base"):
+        changed_files(repo, base="main")
 
 
 def test_changed_files_default_ignores_committed_branch_work(tmp_path: Path) -> None:
@@ -216,14 +217,21 @@ def test_changed_files_with_base_reports_committed_rename(tmp_path: Path) -> Non
 
 
 def test_changed_files_with_base_keeps_uncommitted_edits(tmp_path: Path) -> None:
-    """A committed edit and a dirty edit are one change; the untracked file stays out."""
+    """Committed edits, dirty edits, and untracked non-ignored files appear; ignored files stay out."""
     repo = _main_repo(tmp_path)
+    (repo / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-q", "-m", "add gitignore")
     _git(repo, "checkout", "-q", "-b", "feature")
     _commit_change(repo, "base.txt", "committed on branch\n")
     (repo / "base.txt").write_text("edited after commit\n", encoding="utf-8")
     (repo / "untracked.txt").write_text("untracked\n", encoding="utf-8")
+    (repo / "debug.log").write_text("ignored\n", encoding="utf-8")
 
-    assert changed_files(repo, base="main") == [ChangedFile(status="M", path="base.txt")]
+    assert changed_files(repo, base="main") == [
+        ChangedFile(status="M", path="base.txt"),
+        ChangedFile(status="?", path="untracked.txt"),
+    ]
 
 
 def test_changed_files_with_base_includes_uncommitted_only_edit(tmp_path: Path) -> None:
@@ -301,3 +309,40 @@ def test_parse_name_status_rejects_unknown_status_token() -> None:
     """An unrecognized status letter fails with GitDiffError."""
     with pytest.raises(GitDiffError, match="unexpected git diff status token"):
         _parse_name_status(b"X\x00file.py\x00")
+
+
+def test_changed_files_includes_untracked_and_excludes_ignored(tmp_path: Path) -> None:
+    """Untracked non-ignored files appear as status '?', while ignored files are skipped."""
+    repo = _repo(tmp_path)
+    (repo / ".gitignore").write_text("*.tmp\nignored_dir/\n", encoding="utf-8")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-q", "-m", "ignore rules")
+
+    (repo / "base.txt").write_text("edited\n", encoding="utf-8")
+    (repo / "new_file.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "skip.tmp").write_text("tmp\n", encoding="utf-8")
+    (repo / "ignored_dir").mkdir()
+    (repo / "ignored_dir" / "secret.py").write_text("x = 2\n", encoding="utf-8")
+
+    assert changed_files(repo) == [
+        ChangedFile(status="M", path="base.txt"),
+        ChangedFile(status="?", path="new_file.py"),
+    ]
+
+
+def test_changed_files_zero_commit_repo_combines_staged_and_untracked(tmp_path: Path) -> None:
+    """A 0-commit repo combines staged additions and untracked files without duplicates."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / ".gitignore").write_text("*.ignored\n", encoding="utf-8")
+    (repo / "staged.py").write_text("s = 1\n", encoding="utf-8")
+    (repo / "untracked.py").write_text("u = 1\n", encoding="utf-8")
+    (repo / "skip.ignored").write_text("x\n", encoding="utf-8")
+    _git(repo, "add", ".gitignore", "staged.py")
+
+    assert changed_files(repo) == [
+        ChangedFile(status="A", path=".gitignore"),
+        ChangedFile(status="A", path="staged.py"),
+        ChangedFile(status="?", path="untracked.py"),
+    ]
