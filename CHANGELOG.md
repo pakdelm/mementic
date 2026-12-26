@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spec 62: `--json` output flag from `mementic query`, `mementic query keywords`, and `mementic query file`, along with `format_context_pack_json` and `format_file_history_json` from `mementic.context`, standardizing agent and script output on `-c`/`--compact`.
 - Spec 63: `--max-tokens` flag from `mementic query`, `mementic query keywords`, `mementic query file`, and `mementic query files`, along with `split_pack_budget` from `mementic.context`, while keeping internal default token budgets.
 
+## [0.6.1] - 2026-12-26
+
+- Merge pull request #47 from pakdelm/spec/74-multi-harness-init-enforcement-and-onboarding
+- Merge pull request #46 from pakdelm/spec/73-core-cli-ergonomics-and-compact-check
+- Merge pull request #45 from pakdelm/chore/optimize-ship-loop-tokens
+- Merge pull request #44 from pakdelm/chore/refresh-dogfood-rules-v060
+
 ## [0.6.0] - 2026-12-24
 
 - **Breaking change:** Replaced the SQLite `.mementic/graph.db` store and `Decision`/`Constraint` model with Git-tracked plain-text Markdown files under `.mementic/rules/` and `.mementic/archive/` using a unified `Rule` (`rule` / `rejected`) model (migrate existing stores with `scripts/migrate_graph_db.py`).
