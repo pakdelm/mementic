@@ -15,6 +15,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from mementic.cli import app
+from mementic.inject import END_MARKER, START_MARKER, load_template
 from mementic.paths import archive_dir, resolve_base_dir, rules_dir
 from mementic.store import RuleStore
 
@@ -235,11 +236,13 @@ def test_status_reports_empty_store_and_counts(project_dir: Path) -> None:
     assert "1 rules, 1 rejected, 0 archived" in counts_out
 
 
-def test_status_missing_agents_md_reports_failure(project_dir: Path) -> None:
+def test_status_missing_instruction_files_warns_and_exits_zero(project_dir: Path) -> None:
     (project_dir / "AGENTS.md").unlink()
     result = _run("status")
-    assert result.exit_code == 1
-    assert "[FAIL]" in _text(result)
+    assert result.exit_code == 0
+    output = _text(result)
+    assert "[WARN]" in output
+    assert "[FAIL]" not in output
 
 
 def test_status_malformed_rule_reports_failure(project_dir: Path) -> None:
@@ -357,3 +360,25 @@ def test_docs_and_templates_drop_legacy_cli() -> None:
             if term in content:
                 violations.append(f"{rel_path}: {term!r}")
     assert not violations, "Legacy terms found:\n" + "\n".join(violations)
+
+
+def test_readme_matches_enforcement_template_and_omits_check_field() -> None:
+    """README enforcement summary matches template verbatim and docs match current CLI/schema."""
+    readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    expected_inner = (
+        load_template().strip().removeprefix(START_MARKER).removesuffix(END_MARKER).strip()
+    )
+
+    match = re.search(
+        r"### The enforcement contract \(summary\).*?```markdown\n(.*?)\n```",
+        readme,
+        re.DOTALL,
+    )
+    assert match is not None, "Missing enforcement contract markdown block in README.md"
+    assert match.group(1) == expected_inner
+
+    assert "optional `check`" not in readme
+    assert "optional check" not in readme
+    assert not re.search(r"(?m)^check:", readme)
+    assert "mementic init --target" in readme
+    assert "mementic check -c" in readme

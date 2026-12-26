@@ -451,15 +451,17 @@ def test_enforcement_template_names_diff_time_check() -> None:
     """The block tells agents to run the diff-time check before reporting done."""
     template = load_template()
 
-    assert "mementic check --base" in template
-    assert "does not verify" in template
+    assert "mementic check -c" in template
+    assert "mementic check --base <ref> -c" in template
+    assert "does not statically verify code" in template
+    assert "origin/main" not in template
     assert re.findall(r"(?m)^(\d+)\.", template) == ["1", "2", "3"]
-    step2 = template.index("2. **Validate & check.**")
+    step2 = template.index("2. **Required: Check before done.**")
     step3 = template.index("3. **Propose durable rules only.**")
-    check_sentence = template.index("mementic check --base")
-    does_not_verify = template.index("does not verify")
-    assert step2 < check_sentence < step3
-    assert step2 < does_not_verify < step3
+    check_sentence = template.index("mementic check -c")
+    check_base_sentence = template.index("mementic check --base <ref> -c")
+    does_not_verify = template.index("does not statically verify code")
+    assert step2 < check_sentence < check_base_sentence < does_not_verify < step3
 
 
 def test_check_base_lists_rules_for_committed_change(

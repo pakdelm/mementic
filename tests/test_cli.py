@@ -270,8 +270,11 @@ def test_init_tracks_mementic_dir_and_syncs_enforcement(
     agents_text = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
     assert START_MARKER in agents_text
     assert END_MARKER in agents_text
+    assert "## Mementic: Required Workflow" in agents_text
+    assert "mementic check -c" in agents_text
+    assert "uv run mementic" not in agents_text
     template = load_template()
-    assert len(template.splitlines()) <= 28
+    assert len(template.splitlines()) <= 35
     for token in ("mementic add", "mementic reject", "mementic deprecate"):
         assert token in agents_text
 
@@ -407,3 +410,83 @@ def test_status_warns_on_stale_scope_without_failing_or_mutating(
         if path.is_file()
     }
     assert after == before
+
+
+def test_init_target_claude_md_and_nested_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mementic init --target syncs CLAUDE.md or nested paths, and status accepts CLAUDE.md."""
+    monkeypatch.chdir(tmp_path)
+
+    claude_res = _ok("init", "--target", "CLAUDE.md")
+    assert "CLAUDE.md" in _text(claude_res)
+    assert not (tmp_path / "AGENTS.md").exists()
+    claude_text = (tmp_path / "CLAUDE.md").read_text(encoding="utf-8")
+    assert START_MARKER in claude_text
+    assert END_MARKER in claude_text
+
+    status_res = _ok("status")
+    status_out = _text(status_res)
+    assert "[OK]" in status_out
+    assert "Enforcement section found in CLAUDE.md." in status_out
+
+    nested_res = _ok("init", "--target", ".cursor/rules/mementic.mdc")
+    assert ".cursor/rules/mementic.mdc" in _text(nested_res)
+    nested_file = tmp_path / ".cursor" / "rules" / "mementic.mdc"
+    assert nested_file.is_file()
+    assert START_MARKER in nested_file.read_text(encoding="utf-8")
+
+    rerun_res = _ok("init", "--target", ".cursor/rules/mementic.mdc")
+    assert "already up to date" in _text(rerun_res)
+
+    abs_target = tmp_path / "custom" / "ABS.md"
+    abs_res = _ok("init", "--target", str(abs_target))
+    assert "custom/ABS.md" in _text(abs_res)
+    assert START_MARKER in abs_target.read_text(encoding="utf-8")
+
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    tilde_res = _ok("init", "--target", "~/agent-rules/CLAUDE.md")
+    assert "agent-rules/CLAUDE.md" in _text(tilde_res)
+    tilde_file = fake_home / "agent-rules" / "CLAUDE.md"
+    assert tilde_file.is_file()
+    assert START_MARKER in tilde_file.read_text(encoding="utf-8")
+
+
+def test_init_target_and_rules_only_are_mutually_exclusive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invalid --target values or pairing with --rules-only exit 1 before creating .mementic."""
+    monkeypatch.chdir(tmp_path)
+    existing_dir = tmp_path / "docs"
+    existing_dir.mkdir()
+
+    for argv in (
+        ["init", "--target", "CLAUDE.md", "--rules-only"],
+        ["init", "--target", "AGENTS.md", "--rules-only"],
+        ["init", "--target", "   "],
+        ["init", "--target", "."],
+        ["init", "--target", "docs"],
+    ):
+        result = _run(*argv)
+        assert result.exit_code == 1, f"{argv} should exit 1"
+        assert "Error:" in _text(result)
+        assert not (tmp_path / ".mementic").exists()
+        assert not (tmp_path / "CLAUDE.md").exists()
+        assert not (tmp_path / "AGENTS.md").exists()
+
+
+def test_status_warns_without_failing_when_instructions_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mementic status exits 0 with [WARN] when neither AGENTS.md nor CLAUDE.md has markers."""
+    monkeypatch.chdir(tmp_path)
+    _ok("init", "--rules-only")
+
+    result = _ok("status")
+    output = _text(result)
+    assert "[WARN]" in output
+    assert "[FAIL]" not in output
+    assert "AGENTS.md or CLAUDE.md" in output

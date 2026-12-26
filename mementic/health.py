@@ -18,6 +18,7 @@ from mementic.paths import rules_dir as default_rules_dir
 from mementic.store import RuleFormatError, RuleStore
 
 _SCOPE_WARN_LIMIT: int = 3
+_INSTRUCTION_FILES: tuple[str, ...] = ("AGENTS.md", "CLAUDE.md")
 
 
 @dataclass(kw_only=True)
@@ -33,18 +34,34 @@ HealthReport = list[HealthItem]
 
 
 def _instructions_item(repo_path: Path | None) -> HealthItem:
-    """Check that AGENTS.md contains the marker-wrapped enforcement section."""
-    agents_md = (repo_path or Path.cwd()) / "AGENTS.md"
-    if agents_md.exists() and START_MARKER in agents_md.read_text(encoding="utf-8"):
+    """Check AGENTS.md and CLAUDE.md for the marker-wrapped enforcement section."""
+    base_dir = repo_path or Path.cwd()
+    found: list[str] = []
+    for filename in _INSTRUCTION_FILES:
+        candidate = base_dir / filename
+        try:
+            if not candidate.is_file():
+                continue
+            content = candidate.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if START_MARKER in content:
+            found.append(filename)
+
+    if found:
         return HealthItem(
             label="Instructions",
             status="ok",
-            hint="Enforcement section found in AGENTS.md.",
+            hint=f"Enforcement section found in {' and '.join(found)}.",
         )
     return HealthItem(
         label="Instructions",
-        status="fail",
-        hint="No enforcement section in AGENTS.md. Run 'mementic init'.",
+        status="warn",
+        hint=(
+            "No enforcement section in AGENTS.md or CLAUDE.md "
+            "(custom --target paths are not auto-detected). "
+            "Run 'mementic init' or 'mementic init --target CLAUDE.md'."
+        ),
     )
 
 
@@ -161,13 +178,13 @@ def check_rules_health(
     """Run health checks against a plain-text rules store.
 
     Args:
-        base_dir: Repository root owning ``.mementic/`` and ``AGENTS.md``.
+        base_dir: Repository root owning ``.mementic/`` and instruction files.
         rules_dir: Optional override for the active rules directory.
         archive_dir: Optional override for the archived rules directory.
 
     Returns:
         List of :class:`HealthItem` results for rules, optional active scope
-        liveness, ``.gitignore``, and ``AGENTS.md`` instructions.
+        liveness, ``.gitignore``, and instruction file checks.
     """
     resolved_rules_dir = rules_dir if rules_dir is not None else default_rules_dir(base_dir)
     resolved_archive_dir = archive_dir if archive_dir is not None else default_archive_dir(base_dir)

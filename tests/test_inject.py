@@ -51,7 +51,7 @@ def test_load_template_contains_markers() -> None:
 def test_load_template_contains_heading() -> None:
     """The loaded template contains the clean enforcement heading without shouting."""
     template = load_template()
-    assert "## Mementic Memory" in template.splitlines()
+    assert "## Mementic: Required Workflow" in template.splitlines()
     assert "HARD CONSTRAINT" not in template
 
 
@@ -60,7 +60,8 @@ def test_load_template_contains_cli_commands() -> None:
     template = load_template()
     for command in (
         "mementic query -c",
-        "mementic check --base",
+        "mementic check -c",
+        "mementic check --base <ref> -c",
         "mementic add",
         "mementic reject",
         "mementic deprecate",
@@ -87,16 +88,17 @@ def test_load_template_uses_unified_query_command() -> None:
 
 
 def test_load_template_keeps_three_steps_within_line_budget() -> None:
-    """The three numbered steps survive inside the approved 28-line budget."""
+    """The three numbered steps survive inside the approved 35-line budget."""
     template = load_template()
 
     assert re.findall(r"(?m)^(\d+)\.", template) == ["1", "2", "3"]
-    assert len(template.splitlines()) <= 28
+    assert len(template.splitlines()) <= 35
 
 
 def test_load_template_enforces_quiet_human_gated_contract() -> None:
     """The template omits noisy echoes/inline writes and gates rule mutations."""
     template = load_template()
+    assert template.isascii()
 
     for forbidden in (
         "Record inline",
@@ -107,14 +109,23 @@ def test_load_template_enforces_quiet_human_gated_contract() -> None:
         "after recording an entry",
         "ask_question",
         "AskUserQuestion",
+        "uv run mementic",
+        "origin/main",
     ):
         assert forbidden not in template, f"Unexpected stale wording: {forbidden}"
 
+    assert "1. **Required: Query first.**" in template
+    assert "2. **Required: Check before done.**" in template
+    assert "3. **Propose durable rules only.**" in template
+    assert "never edit `.mementic/` files manually (reading is allowed)" in template
     assert "Never write rules inline" in template
     assert "text, why," in template
     assert "optional scope" in template
     assert "Approve/Skip" in template
     assert "without blocking" in template
+    assert 'mementic add "<statement>" --why "..."' in template
+    assert 'mementic reject "<proposal>" --why "..." --instead "..."' in template
+    assert 'use `mementic reject`, not `mementic add "Never ..."`' in template
     assert template.index("mementic history") < template.index("only after approval")
 
 
@@ -145,6 +156,40 @@ def test_sync_creates_missing_file(tmp_path: Path) -> None:
     assert md.read_text(encoding="utf-8") == _block()
 
 
+def test_sync_creates_missing_parent_directories(tmp_path: Path) -> None:
+    """Syncing a nested target path creates missing parent directories cleanly."""
+    target = tmp_path / ".cursor" / "rules" / "mementic.mdc"
+    result = sync_enforcement(target, label=".cursor/rules/mementic.mdc")
+
+    assert "Created .cursor/rules/mementic.mdc" in result
+    assert target.exists()
+    assert target.read_text(encoding="utf-8") == _block()
+
+
+def test_sync_warns_when_parent_mkdir_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Parent directory creation OSErrors return a warning instead of raising."""
+    target = tmp_path / ".cursor" / "rules" / "mementic.mdc"
+
+    def fail_mkdir(
+        self: Path,
+        mode: int = 0o777,
+        parents: bool = False,
+        exist_ok: bool = False,
+    ) -> None:
+        raise PermissionError("read-only parent")
+
+    monkeypatch.setattr(Path, "mkdir", fail_mkdir)
+
+    result = sync_enforcement(target, label=".cursor/rules/mementic.mdc")
+
+    assert "Warning" in result
+    assert ".cursor/rules/mementic.mdc" in result
+    assert "read-only parent" in result
+    assert not target.exists()
+
+
 def test_sync_appends_to_existing_preserving_user_content(tmp_path: Path) -> None:
     """A file without a section gets the block appended; user content stays."""
     md = tmp_path / "AGENTS.md"
@@ -155,7 +200,7 @@ def test_sync_appends_to_existing_preserving_user_content(tmp_path: Path) -> Non
     assert "Appended" in result
     content = md.read_text(encoding="utf-8")
     assert content.startswith("# My Project\n\nSome user rules.\n")
-    assert "## Mementic Memory" in content
+    assert "## Mementic: Required Workflow" in content
 
 
 def test_sync_replaces_between_markers_preserving_surrounding_content(

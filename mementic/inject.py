@@ -1,11 +1,11 @@
-"""Enforcement section sync for AGENTS.md, bundled skills, and memory-directory hygiene.
+"""Enforcement section sync for instruction files, bundled skills, and memory-directory hygiene.
 
-The mementic enforcement block is marker-wrapped and synced into AGENTS.md:
-created when absent, replaced in place when present, and everything outside
-the section is preserved byte-for-byte. Re-running sync with a newer
-template upgrades the section in existing files. Bundled Agent Skills are
-discovered from package resources and synced atomically into target skill
-directories.
+The mementic enforcement block is marker-wrapped and synced into target
+instruction files (``AGENTS.md`` by default): created when absent, replaced in
+place when present, and everything outside the section is preserved
+byte-for-byte. Re-running sync with a newer template upgrades the section in
+existing files. Bundled Agent Skills are discovered from package resources and
+synced atomically into target skill directories.
 
 Writes go through a temporary file in the same directory and ``os.replace``,
 so a failed write cannot leave a half-written file. Read-only targets return a
@@ -134,14 +134,14 @@ def is_memory_dir_gitignored(base_dir: Path) -> bool:
 
 
 def sync_enforcement(agents_md_path: Path, *, label: str | None = None) -> str:
-    """Create or replace the mementic enforcement section in AGENTS.md.
+    """Create or replace the mementic enforcement section in a target instruction file.
 
     A marker-wrapped section is replaced between its markers; otherwise the
-    block is appended, creating the file when missing. Content outside the
-    section is preserved byte-for-byte.
+    block is appended, creating the file and any missing parent directories
+    when missing. Content outside the section is preserved byte-for-byte.
 
     Args:
-        agents_md_path: Path to AGENTS.md.
+        agents_md_path: Path to the target instruction file (``AGENTS.md`` by default).
         label: Path to show in the status message. Defaults to ``agents_md_path``
             so callers can print a project-relative form.
 
@@ -154,6 +154,7 @@ def sync_enforcement(agents_md_path: Path, *, label: str | None = None) -> str:
 
     try:
         if not agents_md_path.exists():
+            agents_md_path.parent.mkdir(parents=True, exist_ok=True)
             _write_text_atomic(agents_md_path, f"{block}\n")
             return f"Created {shown} with enforcement block."
 
