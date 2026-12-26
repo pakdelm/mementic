@@ -2,6 +2,8 @@
 mementic: "0.1"
 kind: rule
 created_at: "2026-12-23"
+deprecated_at: "2026-12-26"
+deprecated_reason: Duplicate of init-never-installs-bundled-skills
 ---
 Opt-in onboarding skill CLI keeping init pure
 

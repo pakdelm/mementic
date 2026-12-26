@@ -117,6 +117,8 @@ def test_load_template_enforces_quiet_human_gated_contract() -> None:
     assert "1. **Required: Query first.**" in template
     assert "2. **Required: Check before done.**" in template
     assert "3. **Propose durable rules only.**" in template
+    assert "Proactively\n   propose only essential, abstract" in template
+    assert "no code internals" in template
     assert "never edit `.mementic/` files manually (reading is allowed)" in template
     assert "Never write rules inline" in template
     assert "text, why," in template

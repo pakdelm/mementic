@@ -5,6 +5,8 @@ created_at: "2026-12-23"
 scope:
 - mementic/cli/__init__.py
 - mementic/__init__.py
+deprecated_at: "2026-12-26"
+deprecated_reason: Replaced with abstract lazy-loading invariant without code internals
 ---
 Register all CLI command modules in _LAZY_COMMANDS in mementic/cli/__init__.py; keep root app import free of command modules, yaml, rich.markdown, and importlib.metadata.
 

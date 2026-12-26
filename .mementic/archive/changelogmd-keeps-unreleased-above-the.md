@@ -6,6 +6,8 @@ scope:
 - scripts/release.py
 - CHANGELOG.md
 - .github/workflows
+deprecated_at: "2026-12-26"
+deprecated_reason: Replaced with abstract release/CI invariant and accurate rationale
 ---
 CHANGELOG.md keeps [Unreleased] above the newest release and scripts/release.py refreshes uv.lock in the release commit; CI docker job builds the descriptor pin when refs/tags/v<pin> exists on origin and keeps kit workflows reusable.
 

@@ -5,6 +5,9 @@ created_at: "2026-12-23"
 scope:
 - mementic/cli/query.py
 - mementic/cli/query_files.py
+deprecated_at: "2026-12-26"
+deprecated_reason: CLI output detail already covered by tests rather than an architectural
+  invariant
 ---
 Query commands emit exactly one [mementic: ...] summary line; compact -c output emits plain text via typer.echo with no Rich panels.
 
