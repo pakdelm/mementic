@@ -69,12 +69,26 @@ Install bundled agent skills on demand (`mementic init` never installs skills):
 
 - **`mementic-extract-repo`:** Seed a repository's rules store from ADRs, specs, architecture docs, and non-obvious code invariants with human review.
 - **`mementic-extract-session`:** Curate 0 to 5 durable rules, rejected alternatives, or rule deprecations from the current open session with mandatory human approval.
+- **`mementic-verify`:** Audit repository diffs (code, specs, or mixed) or explicit plans/specs against `.mementic/rules/` with a concise, strictly read-only Compliance Report.
 
 ```bash
 mementic skill install                           # install all bundled skills to .agents/skills
 mementic skill install -d ~/.claude/skills       # supports ~ expansion
 mementic skill show                              # list available bundled skill names
 mementic skill show mementic-extract-repo        # print raw SKILL.md without writing
+mementic skill show mementic-verify              # print mementic-verify SKILL.md
+```
+
+Example `mementic-verify` Compliance Report (`PASS` omits empty sections and ends with a single-line `mementic-extract-session` hint):
+
+```text
+FAIL — 14 rules checked | 1 violation | 1 revived rejected idea | 3 files audited
+
+Violations:
+- #read-commands-side-effect-free (mementic/cli/query.py:42): Writes cache state during a read command (Why: keeping read paths side-effect free ensures safe execution in read-only checkouts and CI). Fix: remove the disk write from query.
+
+Revived Rejected Ideas:
+- #no-persistent-sqlite-cache (mementic/store.py:88): Why: persistent caches add binary drift and invalidation bugs. Instead: use transient :memory: FTS5 directly from .mementic/rules/*.md.
 ```
 
 ### The enforcement contract (summary)
