@@ -61,6 +61,22 @@ def test_skill_install_default_creates_skill_without_graph(bare_dir: Path) -> No
     assert bare_dir.as_posix() not in output
 
 
+def test_skill_install_default_creates_all_skills_without_graph(bare_dir: Path) -> None:
+    """Default install writes both repo and session extract skills without graph state."""
+    result = _run("skill", "install")
+
+    assert result.exit_code == 0, result.output
+    expected_names = ["mementic-extract-repo", "mementic-extract-session"]
+    output = _strip_ansi(result.stdout)
+    for name in expected_names:
+        target = bare_dir / ".agents" / "skills" / name / "SKILL.md"
+        assert target.is_file()
+        assert target.read_text(encoding="utf-8") == load_skill(name)
+        assert f".agents/skills/{name}/SKILL.md" in output
+    assert not (bare_dir / ".mementic").exists()
+    assert not (bare_dir / "AGENTS.md").exists()
+
+
 def test_skill_install_is_idempotent(bare_dir: Path) -> None:
     """Running install a second time reports up to date and preserves file bytes."""
     first = _run("skill", "install")
@@ -311,3 +327,43 @@ def test_bundled_extract_repo_skill_uses_unified_rule_cli() -> None:
         "mementic log",
     ):
         assert legacy not in skill, f"legacy term {legacy!r} still present in SKILL.md"
+
+
+def test_bundled_extract_session_skill_contract() -> None:
+    """Bundled mementic-extract-session skill uses unified CLI and excludes legacy terms."""
+    skill = load_skill("mementic-extract-session")
+
+    assert "# Mementic Extract (Session)" in skill
+    for expected in (
+        ".mementic/rules/",
+        "mementic list -n 0 -c",
+        "mementic history -c",
+        "mementic add",
+        "mementic reject",
+        "mementic deprecate",
+        "mementic status",
+        "--why",
+        "--instead",
+        "--reason",
+        "--scope",
+        "-s",
+    ):
+        assert expected in skill, f"missing expected instruction {expected!r} in session SKILL.md"
+
+    for legacy in (
+        "graph.db",
+        "Decision",
+        "Constraint",
+        "add decision",
+        "add constraint",
+        "list decisions",
+        "list constraints",
+        "--replaced-by",
+        "--decision-id",
+        "--decisions",
+        "--entity",
+        "`-d`",
+        "-d ",
+        "mementic log",
+    ):
+        assert legacy not in skill, f"legacy term {legacy!r} still present in session SKILL.md"

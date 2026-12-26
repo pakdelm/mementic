@@ -46,6 +46,7 @@ _DOC_AND_TEMPLATE_PATHS: tuple[str, ...] = (
     ".agent/rules/agy-adapters.md",
     "mementic/templates/enforcement.md",
     "mementic/templates/skills/mementic-extract-repo/SKILL.md",
+    "mementic/templates/skills/mementic-extract-session/SKILL.md",
     "docker/sbx-mementic/README.md",
     "scripts/sbx_smoke.py",
     "tests/test_docker_contract.py",
@@ -382,3 +383,18 @@ def test_readme_matches_enforcement_template_and_omits_check_field() -> None:
     assert not re.search(r"(?m)^check:", readme)
     assert "mementic init --target" in readme
     assert "mementic check -c" in readme
+
+
+def test_readme_documents_bundled_skills() -> None:
+    """README documents multi-skill CLI and both repo and session extract skills."""
+    readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+    for expected in (
+        "mementic-extract-repo",
+        "mementic-extract-session",
+        "mementic skill install",
+        "mementic skill show",
+    ):
+        assert expected in readme, f"README.md missing {expected!r}"
+
+    assert "default `mementic-extract`" not in readme
