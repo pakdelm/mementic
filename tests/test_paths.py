@@ -14,7 +14,7 @@ from mementic.paths import (
     ForeignGraphPathError,
     ProjectPaths,
     archive_dir,
-    canonical_entity_path,
+    resolve_store_path,
     clean_entity_path,
     display_path,
     memory_dir,
@@ -177,11 +177,11 @@ def test_clean_entity_path_strips_qualifiers_in_either_order(raw: str, expected:
 
 
 def test_canonical_entity_path_keeps_relative_paths(tmp_path: Path) -> None:
-    assert canonical_entity_path(tmp_path, "src/auth.py") == "src/auth.py"
+    assert resolve_store_path(tmp_path, "src/auth.py") == "src/auth.py"
 
 
 def test_canonical_entity_path_normalizes_dot_segments(tmp_path: Path) -> None:
-    assert canonical_entity_path(tmp_path, "./src/../src/auth.py") == "src/auth.py"
+    assert resolve_store_path(tmp_path, "./src/../src/auth.py") == "src/auth.py"
 
 
 def test_canonical_entity_path_rebases_absolute_paths_under_base(
@@ -189,7 +189,7 @@ def test_canonical_entity_path_rebases_absolute_paths_under_base(
 ) -> None:
     target = tmp_path / "src" / "auth.py"
 
-    assert canonical_entity_path(tmp_path, str(target)) == "src/auth.py"
+    assert resolve_store_path(tmp_path, str(target)) == "src/auth.py"
 
 
 def test_canonical_entity_path_keeps_absolute_paths_outside_base(
@@ -197,7 +197,7 @@ def test_canonical_entity_path_keeps_absolute_paths_outside_base(
 ) -> None:
     outside = tmp_path.parent / "outside.py"
 
-    assert canonical_entity_path(tmp_path, str(outside)) == outside.as_posix()
+    assert resolve_store_path(tmp_path, str(outside)) == outside.as_posix()
 
 
 def test_canonical_entity_path_stores_escaping_paths_absolute(
@@ -205,50 +205,50 @@ def test_canonical_entity_path_stores_escaping_paths_absolute(
 ) -> None:
     outside = tmp_path.parent / "outside.py"
 
-    assert canonical_entity_path(tmp_path, "../outside.py") == outside.as_posix()
+    assert resolve_store_path(tmp_path, "../outside.py") == outside.as_posix()
 
 
 def test_canonical_entity_path_strips_symbol_and_line_suffixes(
     tmp_path: Path,
 ) -> None:
-    assert canonical_entity_path(tmp_path, "src/auth.py:handler") == "src/auth.py"
-    assert canonical_entity_path(tmp_path, "src/auth.py:42") == "src/auth.py"
-    assert canonical_entity_path(tmp_path, "src/auth.py:42:7") == "src/auth.py"
-    assert canonical_entity_path(tmp_path, "src/auth.py:42::handler") == "src/auth.py"
-    assert canonical_entity_path(tmp_path, "src/auth.py::handler:42") == "src/auth.py"
+    assert resolve_store_path(tmp_path, "src/auth.py:handler") == "src/auth.py"
+    assert resolve_store_path(tmp_path, "src/auth.py:42") == "src/auth.py"
+    assert resolve_store_path(tmp_path, "src/auth.py:42:7") == "src/auth.py"
+    assert resolve_store_path(tmp_path, "src/auth.py:42::handler") == "src/auth.py"
+    assert resolve_store_path(tmp_path, "src/auth.py::handler:42") == "src/auth.py"
 
 
 def test_canonical_entity_path_preserves_posix_colon_filename(
     tmp_path: Path,
 ) -> None:
-    assert canonical_entity_path(tmp_path, "src/foo:bar.py") == "src/foo:bar.py"
+    assert resolve_store_path(tmp_path, "src/foo:bar.py") == "src/foo:bar.py"
 
 
 def test_canonical_entity_path_preserves_urls(tmp_path: Path) -> None:
     url = "https://example.com/a.py"
 
-    assert canonical_entity_path(tmp_path, url) == url
+    assert resolve_store_path(tmp_path, url) == url
 
 
 def test_canonical_entity_path_preserves_drive_relative_paths(
     tmp_path: Path,
 ) -> None:
-    assert canonical_entity_path(tmp_path, "C:relative.py") == "C:relative.py"
+    assert resolve_store_path(tmp_path, "C:relative.py") == "C:relative.py"
 
 
 @pytest.mark.parametrize("raw", ["C:\\src\\auth.py", "C:/src/auth.py"])
 def test_canonical_entity_path_rejects_windows_drive_on_posix(tmp_path: Path, raw: str) -> None:
     if os.name == "nt":
-        assert canonical_entity_path(tmp_path, raw).startswith("C:/")
+        assert resolve_store_path(tmp_path, raw).startswith("C:/")
     else:
         with pytest.raises(ValueError, match="not portable"):
-            canonical_entity_path(tmp_path, raw)
+            resolve_store_path(tmp_path, raw)
 
 
 def test_project_paths_canonical_entity_path_method(tmp_path: Path) -> None:
     paths = ProjectPaths(base_dir=tmp_path, store_root=tmp_path)
 
-    assert paths.canonical_entity_path("src/auth.py:handler") == "src/auth.py"
+    assert paths.resolve_store_path("src/auth.py:handler") == "src/auth.py"
 
 
 def _write_graph(directory: Path) -> None:
@@ -276,7 +276,7 @@ def test_canonical_entity_path_refuses_sibling_graph(tmp_path: Path) -> None:
     _write_graph(repo_b)
 
     with pytest.raises(ForeignGraphPathError) as excinfo:
-        canonical_entity_path(repo_a, "../repo-b/x.py")
+        resolve_store_path(repo_a, "../repo-b/x.py")
 
     error = excinfo.value
     assert error.owning_dir == repo_b
@@ -292,8 +292,8 @@ def test_canonical_entity_path_accepts_own_graph(tmp_path: Path) -> None:
     repo = tmp_path / "repo-a"
     _write_graph(repo)
 
-    assert canonical_entity_path(repo, "src/auth.py") == "src/auth.py"
-    assert canonical_entity_path(repo, str(repo / "src" / "auth.py")) == "src/auth.py"
+    assert resolve_store_path(repo, "src/auth.py") == "src/auth.py"
+    assert resolve_store_path(repo, str(repo / "src" / "auth.py")) == "src/auth.py"
 
 
 def test_canonical_entity_path_accepts_own_graph_through_symlink_alias(
@@ -318,7 +318,7 @@ def test_canonical_entity_path_accepts_own_graph_through_symlink_alias(
 
     aliased = link / "src" / "auth.py"
 
-    assert canonical_entity_path(real, str(aliased)) == aliased.as_posix()
+    assert resolve_store_path(real, str(aliased)) == aliased.as_posix()
 
 
 def test_canonical_entity_path_accepts_unowned_outside_path(tmp_path: Path) -> None:
@@ -327,7 +327,7 @@ def test_canonical_entity_path_accepts_unowned_outside_path(tmp_path: Path) -> N
     _write_graph(repo)
     outside = tmp_path / "unowned" / "x.py"
 
-    assert canonical_entity_path(repo, str(outside)) == outside.as_posix()
+    assert resolve_store_path(repo, str(outside)) == outside.as_posix()
 
 
 def test_canonical_entity_path_ignores_memory_dir_without_graph(tmp_path: Path) -> None:
@@ -337,7 +337,7 @@ def test_canonical_entity_path_ignores_memory_dir_without_graph(tmp_path: Path) 
     _write_graph(repo_a)
     (repo_b / MEMORY_DIR_NAME).mkdir(parents=True)
 
-    assert canonical_entity_path(repo_a, "../repo-b/x.py") == (repo_b / "x.py").as_posix()
+    assert resolve_store_path(repo_a, "../repo-b/x.py") == (repo_b / "x.py").as_posix()
 
 
 def test_canonical_entity_path_refuses_nonexistent_target_under_foreign_graph(
@@ -350,7 +350,7 @@ def test_canonical_entity_path_refuses_nonexistent_target_under_foreign_graph(
     _write_graph(repo_b)
 
     with pytest.raises(ForeignGraphPathError) as excinfo:
-        canonical_entity_path(repo_a, "../repo-b/never-created.py")
+        resolve_store_path(repo_a, "../repo-b/never-created.py")
 
     assert excinfo.value.owning_dir == repo_b
     assert excinfo.value.relative_path == "never-created.py"
@@ -364,7 +364,7 @@ def test_canonical_entity_path_refuses_nested_graph(tmp_path: Path) -> None:
     _write_graph(repo_a)
 
     with pytest.raises(ForeignGraphPathError) as excinfo:
-        canonical_entity_path(workspace, "repo-a/src/auth.py")
+        resolve_store_path(workspace, "repo-a/src/auth.py")
 
     assert excinfo.value.owning_dir == repo_a
     assert excinfo.value.relative_path == "src/auth.py"
@@ -385,7 +385,7 @@ def test_canonical_entity_path_normalizes_trailing_separator_of_foreign_director
     _write_graph(repo_a)
 
     with pytest.raises(ForeignGraphPathError) as excinfo:
-        canonical_entity_path(workspace, "repo-a/")
+        resolve_store_path(workspace, "repo-a/")
 
     error = excinfo.value
     assert error.owning_dir == repo_a
@@ -401,7 +401,7 @@ def test_canonical_entity_path_accepts_child_without_graph(tmp_path: Path) -> No
     workspace = tmp_path / "workspace"
     _write_graph(workspace)
 
-    assert canonical_entity_path(workspace, "repo-a/src/auth.py") == "repo-a/src/auth.py"
+    assert resolve_store_path(workspace, "repo-a/src/auth.py") == "repo-a/src/auth.py"
 
 
 def test_canonical_entity_path_refuses_ancestor_graph(tmp_path: Path) -> None:
@@ -411,7 +411,7 @@ def test_canonical_entity_path_refuses_ancestor_graph(tmp_path: Path) -> None:
     _write_graph(repo_a)
 
     with pytest.raises(ForeignGraphPathError) as excinfo:
-        canonical_entity_path(repo_a, "../repo-b/x.py")
+        resolve_store_path(repo_a, "../repo-b/x.py")
 
     assert excinfo.value.owning_dir == tmp_path
     assert excinfo.value.relative_path == "repo-b/x.py"
@@ -425,7 +425,7 @@ def test_canonical_entity_path_refuses_paths_under_an_ancestor_graph(tmp_path: P
     _write_graph(base)
 
     with pytest.raises(ForeignGraphPathError) as excinfo:
-        canonical_entity_path(base, "../shared.py")
+        resolve_store_path(base, "../shared.py")
 
     assert excinfo.value.owning_dir == parent
     assert excinfo.value.relative_path == "shared.py"
@@ -440,7 +440,7 @@ def test_canonical_entity_path_refuses_directory_target(tmp_path: Path) -> None:
     (repo_b / "src").mkdir()
 
     with pytest.raises(ForeignGraphPathError) as excinfo:
-        canonical_entity_path(repo_a, "../repo-b/src")
+        resolve_store_path(repo_a, "../repo-b/src")
 
     assert excinfo.value.owning_dir == repo_b
     assert excinfo.value.relative_path == "src"
@@ -458,16 +458,16 @@ def test_rules_dir_ownership_and_foreign_path_refusal(tmp_path: Path) -> None:
     (legacy_only / ".mementic" / "graph.db").write_bytes(b"")
 
     # Local path under repo_a is accepted.
-    assert canonical_entity_path(repo_a, "src/app.py") == "src/app.py"
+    assert resolve_store_path(repo_a, "src/app.py") == "src/app.py"
 
     # Path owned by sibling repo_b's .mementic/rules/ is refused.
     with pytest.raises(ForeignGraphPathError) as excinfo:
-        canonical_entity_path(repo_a, "../repo-b/src/auth.py")
+        resolve_store_path(repo_a, "../repo-b/src/auth.py")
     assert excinfo.value.owning_dir == repo_b
     assert excinfo.value.relative_path == "src/auth.py"
 
     # A directory containing only legacy .mementic/graph.db (no rules/) does NOT own paths.
-    canonical = canonical_entity_path(repo_a, "../legacy-only/src/old.py")
+    canonical = resolve_store_path(repo_a, "../legacy-only/src/old.py")
     assert canonical == (legacy_only / "src" / "old.py").as_posix()
 
 
@@ -564,4 +564,4 @@ def test_canonical_cli_path_resolves_from_cwd_relative_to_base_dir(tmp_path: Pat
 
     assert paths.canonical_cli_path("handler.py:42") == "packages/api/handler.py"
     assert paths.canonical_cli_path("../shared/util.py") == "packages/shared/util.py"
-    assert paths.canonical_entity_path("packages/api/handler.py") == "packages/api/handler.py"
+    assert paths.resolve_store_path("packages/api/handler.py") == "packages/api/handler.py"

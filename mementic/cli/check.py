@@ -50,7 +50,7 @@ def _query_path(paths: ProjectPaths, reported: str) -> str:
         The canonical entity path, or ``reported`` for a nested store's path.
     """
     try:
-        return paths.canonical_entity_path(reported)
+        return paths.resolve_store_path(reported)
     except ForeignGraphPathError:
         return reported
 

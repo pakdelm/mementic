@@ -1,7 +1,7 @@
 ---
 mementic: "0.1"
 kind: rule
-created_at: "2026-12-23"
+created_at: "2026-12-26"
 ---
 Git-bounded rules store discovery with CWD-local init and no env override
 

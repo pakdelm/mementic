@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mementic.models import Rule, RuleKind
-from mementic.paths import canonical_entity_path
+from mementic.paths import resolve_store_path
 from mementic.refs import resolve_rule_refs
 from mementic.store import RuleStore
 from mementic.text import slugify
@@ -71,7 +71,7 @@ def _validate_scope_paths(
             raise ValueError(INVALID_SCOPE_PATH_MESSAGE)
         had_trailing_slash = stripped.endswith(("/", "\\"))
         if base_dir is not None:
-            canonical = canonical_entity_path(base_dir, stripped, input_dir=input_dir)
+            canonical = resolve_store_path(base_dir, stripped, input_dir=input_dir)
         else:
             canonical = posixpath.normpath(stripped.replace("\\", "/"))
         if canonical in ("", "."):

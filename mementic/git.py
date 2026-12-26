@@ -116,13 +116,14 @@ def changed_files(directory: Path, *, base: str | None = None) -> list[ChangedFi
     _require_work_tree(directory)
     if _has_head_commit(directory):
         diff_point = _resolve_diff_point(directory, base)
-        diff_changes = _parse_name_status(_diff_name_status(directory, diff_point))
+        raw_diff = _diff_name_status(directory, diff_point)
     elif base is not None:
         raise GitDiffError(
             f"cannot resolve a merge-base with {base} in {directory}: repository has no commits yet"
         )
     else:
-        diff_changes = _parse_name_status(_diff_cached_name_status(directory))
+        raw_diff = _diff_cached_name_status(directory)
+    diff_changes = _parse_name_status(raw_diff)
     untracked = _untracked_paths(directory)
     return _merge_changes(diff_changes, untracked)
 

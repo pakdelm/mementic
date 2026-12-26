@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
 from pathlib import Path
 
 MEMORY_DIR_NAME: str = ".mementic"
@@ -135,16 +134,12 @@ def _discover_store_root(cwd: Path) -> Path:
     git_root = _find_git_root(cwd)
     if git_root is None:
         return cwd
-    candidate = cwd
-    while True:
+    for candidate in (cwd, *cwd.parents):
         if rules_dir(candidate).is_dir():
             return candidate
         if candidate == git_root:
-            return cwd
-        parent = candidate.parent
-        if parent == candidate:
-            return cwd
-        candidate = parent
+            break
+    return cwd
 
 
 def clean_entity_path(raw: str) -> str:
@@ -191,18 +186,18 @@ def _looks_like_source_path(prefix: str) -> bool:
     return Path(prefix).suffix.lower() in _SOURCE_EXTENSIONS
 
 
-def is_url(raw: str) -> bool:
+def has_uri_scheme(raw: str) -> bool:
     """Return True when ``raw`` starts with a URI scheme such as ``https://``."""
     return _URL.match(raw) is not None
 
 
-def canonical_entity_path(
+def resolve_store_path(
     base_dir: Path,
     raw: str,
     *,
     input_dir: Path | None = None,
 ) -> str:
-    """Return an entity path relative to ``base_dir`` with ``/`` separators.
+    """Resolve a path reference relative to a rules store's ``base_dir``.
 
     Args:
         base_dir: Directory that owns the rules store.
@@ -211,33 +206,26 @@ def canonical_entity_path(
             Defaults to ``base_dir``.
 
     Returns:
-        A relative path under ``base_dir`` when possible, otherwise an
-        absolute path.
+        A relative POSIX path under ``base_dir`` when possible, otherwise an
+        absolute POSIX path (or the cleaned reference for URIs / drive-relative
+        Windows paths).
 
     Raises:
         ForeignGraphPathError: When the path belongs to another directory's store.
         ValueError: When a Windows drive-absolute path is used on POSIX.
     """
     cleaned = clean_entity_path(raw)
-    if is_url(cleaned):
-        return cleaned
-    if _WINDOWS_DRIVE_RELATIVE.match(cleaned):
+    if has_uri_scheme(cleaned) or _WINDOWS_DRIVE_RELATIVE.match(cleaned):
         return cleaned
     if os.name != "nt" and _WINDOWS_DRIVE.match(cleaned):
         raise ValueError(f"Windows drive-prefixed path is not portable on this platform: {raw}")
-    anchor = base_dir if input_dir is None else input_dir
-    candidate = Path(cleaned)
-    if candidate.is_absolute():
-        absolute = Path(os.path.normpath(str(candidate)))
-    else:
-        absolute = Path(os.path.normpath(str(anchor / candidate)))
+
+    anchor = input_dir if input_dir is not None else base_dir
+    absolute = Path(os.path.normpath(str(anchor / cleaned)))
     owner = _owning_graph_dir(absolute, base_dir)
     if owner is not None:
         raise ForeignGraphPathError(owner, absolute, anchor)
-    try:
-        return absolute.relative_to(base_dir).as_posix()
-    except ValueError:
-        return absolute.as_posix()
+    return display_path(absolute, base_dir)
 
 
 def memory_dir(base_dir: Path) -> Path:
@@ -411,7 +399,6 @@ class ForeignGraphPathError(ValueError):
         super().__init__(message)
 
 
-@dataclass(frozen=True, init=False)
 class ProjectPaths:
     """Resolved paths for one CLI invocation.
 
@@ -419,11 +406,6 @@ class ProjectPaths:
     directory, and ``cwd`` records the process working directory where CLI
     path inputs originate.
     """
-
-    base_dir: Path
-    store_root: Path
-    cwd: Path
-    _exists_cache: dict[str, bool] = field(init=False, repr=False, compare=False)
 
     def __init__(
         self,
@@ -433,10 +415,40 @@ class ProjectPaths:
         cwd: Path | None = None,
     ) -> None:
         """Initialize resolved paths, defaulting ``cwd`` to ``base_dir``."""
-        object.__setattr__(self, "base_dir", base_dir)
-        object.__setattr__(self, "store_root", store_root)
-        object.__setattr__(self, "cwd", base_dir if cwd is None else cwd)
-        object.__setattr__(self, "_exists_cache", {})
+        self._base_dir = base_dir
+        self._store_root = store_root
+        self._cwd = base_dir if cwd is None else cwd
+        self._exists_cache: dict[str, bool] = {}
+
+    @property
+    def base_dir(self) -> Path:
+        """Return the directory that anchors store-relative paths."""
+        return self._base_dir
+
+    @property
+    def store_root(self) -> Path:
+        """Return the directory that owns ``.mementic/``."""
+        return self._store_root
+
+    @property
+    def cwd(self) -> Path:
+        """Return the process working directory for CLI path inputs."""
+        return self._cwd
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ProjectPaths):
+            return NotImplemented
+        return (
+            self._base_dir == other._base_dir
+            and self._store_root == other._store_root
+            and self._cwd == other._cwd
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"ProjectPaths(base_dir={self._base_dir!r}, "
+            f"store_root={self._store_root!r}, cwd={self._cwd!r})"
+        )
 
     @classmethod
     def from_cwd(cls, *, walk_up: bool = True) -> ProjectPaths:
@@ -492,10 +504,10 @@ class ProjectPaths:
         self._exists_cache[stored] = exists
         return exists
 
-    def canonical_entity_path(self, raw: str) -> str:
-        """Return ``raw`` canonicalized against ``base_dir``."""
-        return canonical_entity_path(self.base_dir, raw)
+    def resolve_store_path(self, raw: str) -> str:
+        """Return ``raw`` resolved relative to ``base_dir``."""
+        return resolve_store_path(self.base_dir, raw)
 
     def canonical_cli_path(self, raw: str) -> str:
         """Return CLI input ``raw`` resolved from ``cwd`` relative to ``base_dir``."""
-        return canonical_entity_path(self.base_dir, raw, input_dir=self.cwd)
+        return resolve_store_path(self.base_dir, raw, input_dir=self.cwd)
