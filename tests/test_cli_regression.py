@@ -15,7 +15,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from mementic.cli import app
-from mementic.inject import END_MARKER, START_MARKER, load_template
+from mementic.inject import END_MARKER, START_MARKER, load_skill, load_template
 from mementic.paths import archive_dir, resolve_base_dir, rules_dir
 from mementic.store import RuleStore
 
@@ -47,6 +47,7 @@ _DOC_AND_TEMPLATE_PATHS: tuple[str, ...] = (
     "mementic/templates/enforcement.md",
     "mementic/templates/skills/mementic-extract-repo/SKILL.md",
     "mementic/templates/skills/mementic-extract-session/SKILL.md",
+    "mementic/templates/skills/mementic-verify/SKILL.md",
     "docker/sbx-mementic/README.md",
     "scripts/sbx_smoke.py",
     "tests/test_docker_contract.py",
@@ -399,3 +400,42 @@ def test_readme_documents_bundled_skills() -> None:
         assert expected in readme, f"README.md missing {expected!r}"
 
     assert "default `mementic-extract`" not in readme
+
+
+def test_skill_cli_install_and_show_verify(bare_dir: Path) -> None:
+    """skill install and skill show mementic-verify work end-to-end without a store."""
+    _ok("skill", "install")
+    installed = bare_dir / ".agents" / "skills" / "mementic-verify" / "SKILL.md"
+    assert installed.is_file()
+    expected = load_skill("mementic-verify")
+    assert installed.read_text(encoding="utf-8") == expected
+
+    shown = _ok("skill", "show", "mementic-verify")
+    assert shown.stdout == expected
+    assert shown.stderr == ""
+
+
+def test_readme_documents_mementic_verify_and_compliance_report() -> None:
+    """README documents mementic-verify and shows a concise Compliance Report in Skills."""
+    readme = (_REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+    match = re.search(
+        r"## Skills \(optional\)\n(.*?)### The enforcement contract \(summary\)",
+        readme,
+        re.DOTALL,
+    )
+    assert match is not None, "Missing Skills (optional) section before enforcement summary"
+    skills_section = match.group(1)
+
+    for expected in (
+        "mementic-extract-repo",
+        "mementic-extract-session",
+        "mementic-verify",
+        "mementic skill show mementic-verify",
+        "Compliance Report",
+        "FAIL",
+        "PASS",
+        "Violations",
+        "Revived Rejected Ideas",
+    ):
+        assert expected in skills_section, f"Skills section missing {expected!r}"

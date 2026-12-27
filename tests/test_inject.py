@@ -341,9 +341,13 @@ def test_list_bundled_skills_includes_mementic_extract_repo() -> None:
     assert skills == sorted(skills)
 
 
-def test_list_bundled_skills_returns_exact_bundled_skills() -> None:
+def test_list_bundled_skills_returns_all_bundled_skills() -> None:
     """Bundled skill discovery returns the exact sorted skill set."""
-    assert list_bundled_skills() == ["mementic-extract-repo", "mementic-extract-session"]
+    assert list_bundled_skills() == [
+        "mementic-extract-repo",
+        "mementic-extract-session",
+        "mementic-verify",
+    ]
 
 
 def test_list_bundled_skills_skips_non_skill_entries_and_sorts(
@@ -397,11 +401,11 @@ def test_sync_skills_creates_missing_skill(tmp_path: Path) -> None:
 
 
 def test_sync_skills_creates_missing_skills_in_sorted_order(tmp_path: Path) -> None:
-    """sync_skills creates both bundled skills in deterministic sorted order."""
+    """sync_skills creates all bundled skills in deterministic sorted order."""
     skills_dir = tmp_path / "skills"
     messages = sync_skills(skills_dir, label=".agents/skills")
 
-    expected = ["mementic-extract-repo", "mementic-extract-session"]
+    expected = ["mementic-extract-repo", "mementic-extract-session", "mementic-verify"]
     assert messages == [f"Installed .agents/skills/{name}/SKILL.md." for name in expected]
     for name in expected:
         target = skills_dir / name / "SKILL.md"
@@ -661,6 +665,58 @@ def test_bundled_mementic_extract_session_commands_and_workflow() -> None:
         "do not auto-initialize",
     ):
         assert required_token in text, f"session SKILL.md missing required token: {required_token}"
+
+
+def test_bundled_mementic_verify_frontmatter_and_comment() -> None:
+    """Packaged verify SKILL.md opens with valid YAML frontmatter and managed comment."""
+    resource = (
+        importlib.resources.files("mementic")
+        / "templates"
+        / "skills"
+        / "mementic-verify"
+        / "SKILL.md"
+    )
+    text = resource.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    assert text.startswith("---\n")
+    fields, next_line = _parse_frontmatter(text)
+    assert fields["name"] == "mementic-verify"
+    assert len(fields["description"]) > 0
+    assert next_line == "<!-- managed by mementic skill install; local edits are overwritten -->"
+
+
+def test_bundled_mementic_verify_commands_and_workflow() -> None:
+    """Packaged verify SKILL.md uses valid CLI subcommands and defines the verify workflow."""
+    text = load_skill("mementic-verify")
+
+    assert "# Mementic Verify" in text
+
+    commands = set(re.findall(r"`mementic ([a-z][a-z0-9-]*)", text))
+    assert commands >= {"status", "check", "list", "query"}
+    assert commands <= set(_LAZY_COMMANDS)
+
+    assert re.search(r"\bmementic_[a-z_]+\b", text) is None
+    assert "mcp" not in text.lower()
+    assert "`cd`" not in text
+    assert "cd to" not in text.lower()
+    assert "any directory" in text.lower()
+    assert "read-only" in text.lower()
+
+    for required_token in (
+        "mementic status",
+        "mementic check",
+        "mementic list --kind rejected -n 0 -c",
+        "mementic list -n 0 -c",
+        "mementic query -c",
+        ".mementic/rules/<id>.md",
+        "git ls-files --others --exclude-standard",
+        "PASS",
+        "FAIL",
+        "Violations",
+        "Revived Rejected Ideas",
+        "mementic-extract-session",
+    ):
+        assert required_token in text, f"verify SKILL.md missing required token: {required_token}"
 
 
 @pytest.mark.parametrize(
