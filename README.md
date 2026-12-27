@@ -59,7 +59,7 @@ See [Mementic's own rules store](.mementic/rules/) for real examples.
 | `mementic list [--kind rule\|rejected] [--archived] [-c]` | List rules newest-first (`-n 0` for all, `-o` offset) |
 | `mementic history [slug] [-c]` | List archived rules or inspect one rule by slug/prefix |
 | `mementic status` | Health check for rules, scopes, `.gitignore`, and `AGENTS.md`/`CLAUDE.md` markers |
-| `mementic skill install [-d PATH]` / `skill show [NAME]` | Opt-in install all bundled skills, list names, or print raw `SKILL.md` (no store needed) |
+| `mementic skill install [-d PATH]` / `skill list` / `skill show NAME` | Opt-in install all bundled skills, list names, or print raw `SKILL.md` (no store needed) |
 
 > Pass `-c`/`--compact` on `query`, `check`, `list`, and `history` for plain agent-friendly output. Prefix single-word queries matching a subcommand with `--` (e.g., `mementic query -- stats`).
 
@@ -73,7 +73,7 @@ Install bundled agent skills on demand (`mementic init` never installs skills):
 ```bash
 mementic skill install                           # install all bundled skills to .agents/skills
 mementic skill install -d ~/.claude/skills       # supports ~ expansion
-mementic skill show                              # list available bundled skill names
+mementic skill list                              # list available bundled skill names
 mementic skill show mementic-extract-repo        # print raw SKILL.md without writing
 ```
 

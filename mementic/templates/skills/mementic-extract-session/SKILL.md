@@ -14,8 +14,9 @@ Mementic CLI.
 
 1. Commands can be run from any directory inside the repository (Mementic
    discovers `.mementic/rules/` up to the enclosing `.git` root).
-2. Check store state with `mementic status`. If no rules store exists yet,
-   initialize one from the repository root with `mementic init`.
+2. Check store state with `mementic status`. If no `.mementic/rules/` store
+   exists, stop immediately and tell the user to run `mementic init` from the
+   repository root first — do not auto-initialize or modify any files.
 3. Inspect existing active and archived entries before proposing anything so you
    surface duplicates or previously archived decisions explicitly:
    - Small or medium store (<= 50 rules): run `mementic list -n 0 -c`.
