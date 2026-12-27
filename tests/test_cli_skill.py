@@ -44,30 +44,15 @@ def bare_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def test_skill_install_default_creates_skill_without_graph(bare_dir: Path) -> None:
-    """Default install writes .agents/skills without requiring or creating graph state."""
-    result = _run("skill", "install")
-
-    assert result.exit_code == 0, result.output
-    target = bare_dir / ".agents" / "skills" / "mementic-extract-repo" / "SKILL.md"
-    assert target.is_file()
-    assert target.read_text(encoding="utf-8") == load_skill("mementic-extract-repo")
-    assert not (bare_dir / ".mementic").exists()
-    assert not (bare_dir / "AGENTS.md").exists()
-
-    output = _strip_ansi(result.stdout)
-    assert "Mementic skills" in output
-    assert ".agents/skills/mementic-extract-repo/SKILL.md" in output
-    assert bare_dir.as_posix() not in output
-
-
 def test_skill_install_default_creates_all_skills_without_graph(bare_dir: Path) -> None:
-    """Default install writes both repo and session extract skills without graph state."""
+    """Default install writes all bundled skills without requiring or creating graph state."""
     result = _run("skill", "install")
 
     assert result.exit_code == 0, result.output
     expected_names = ["mementic-extract-repo", "mementic-extract-session"]
     output = _strip_ansi(result.stdout)
+    assert "Mementic skills" in output
+    assert bare_dir.as_posix() not in output
     for name in expected_names:
         target = bare_dir / ".agents" / "skills" / name / "SKILL.md"
         assert target.is_file()

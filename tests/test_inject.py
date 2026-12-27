@@ -379,34 +379,21 @@ def test_load_skill_rejects_unknown_name(name: str) -> None:
         load_skill(name)
 
 
-def test_sync_skills_creates_missing_skill(tmp_path: Path) -> None:
-    """sync_skills creates missing skill directories and formats labeled status lines."""
+def test_sync_skills_creates_missing_skills_in_sorted_order(tmp_path: Path) -> None:
+    """sync_skills creates missing bundled skills in sorted order with unlabeled and labeled output."""
+    expected = ["mementic-extract-repo", "mementic-extract-session"]
     skills_dir = tmp_path / "skills"
     messages = sync_skills(skills_dir)
 
-    bundled = list_bundled_skills()
-    assert messages == [f"Installed {skills_dir / name / 'SKILL.md'}." for name in bundled]
-    for name in bundled:
-        target = skills_dir / name / "SKILL.md"
-        assert target.exists()
-        assert target.read_text(encoding="utf-8") == load_skill(name)
-
-    labeled_dir = tmp_path / "labeled"
-    labeled_messages = sync_skills(labeled_dir, label=".agents/skills")
-    assert labeled_messages == [f"Installed .agents/skills/{name}/SKILL.md." for name in bundled]
-
-
-def test_sync_skills_creates_missing_skills_in_sorted_order(tmp_path: Path) -> None:
-    """sync_skills creates both bundled skills in deterministic sorted order."""
-    skills_dir = tmp_path / "skills"
-    messages = sync_skills(skills_dir, label=".agents/skills")
-
-    expected = ["mementic-extract-repo", "mementic-extract-session"]
-    assert messages == [f"Installed .agents/skills/{name}/SKILL.md." for name in expected]
+    assert messages == [f"Installed {skills_dir / name / 'SKILL.md'}." for name in expected]
     for name in expected:
         target = skills_dir / name / "SKILL.md"
         assert target.is_file()
         assert target.read_text(encoding="utf-8") == load_skill(name)
+
+    labeled_dir = tmp_path / "labeled"
+    labeled_messages = sync_skills(labeled_dir, label=".agents/skills")
+    assert labeled_messages == [f"Installed .agents/skills/{name}/SKILL.md." for name in expected]
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
