@@ -10,7 +10,6 @@ import typer
 from mementic.inject import list_bundled_skills, load_skill, sync_skills
 from mementic.paths import display_path, resolve_base_dir
 
-DEFAULT_SKILL_NAME: str = "mementic-extract"
 DEFAULT_SKILLS_DIR: Path = Path(".agents") / "skills"
 
 skill_app = typer.Typer(help="Install or inspect bundled agent skills")
@@ -79,14 +78,21 @@ def install(
     console.print(panel(*(text(escape(line)) for line in messages), title="Mementic skills"))
 
 
+@skill_app.command(name="list")
+def list_skills() -> None:
+    """List available bundled skill names, one per line."""
+    for skill_name in list_bundled_skills():
+        typer.echo(skill_name)
+
+
 @skill_app.command()
 def show(
     name: str = typer.Argument(
-        DEFAULT_SKILL_NAME,
-        help="Bundled skill name to print (default: mementic-extract)",
+        ...,
+        help="Bundled skill name to print",
     ),
 ) -> None:
-    """Print the raw SKILL.md content of a bundled skill to stdout."""
+    """Print a bundled skill's raw SKILL.md to stdout."""
     try:
         content = load_skill(name)
     except KeyError as exc:

@@ -218,7 +218,7 @@ def load_skill(name: str) -> str:
     """Load a bundled skill's markdown text from package resources.
 
     Args:
-        name: Bundled skill directory name (for example ``mementic-extract``).
+        name: Bundled skill directory name (for example ``mementic-extract-repo``).
 
     Returns:
         UTF-8 skill text normalized to LF line endings.

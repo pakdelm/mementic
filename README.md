@@ -59,18 +59,22 @@ See [Mementic's own rules store](.mementic/rules/) for real examples.
 | `mementic list [--kind rule\|rejected] [--archived] [-c]` | List rules newest-first (`-n 0` for all, `-o` offset) |
 | `mementic history [slug] [-c]` | List archived rules or inspect one rule by slug/prefix |
 | `mementic status` | Health check for rules, scopes, `.gitignore`, and `AGENTS.md`/`CLAUDE.md` markers |
-| `mementic skill install [-d PATH]` / `skill show [NAME]` | Opt-in install or print of bundled skills (default `mementic-extract`, no store needed) |
+| `mementic skill install [-d PATH]` / `skill list` / `skill show NAME` | Opt-in install all bundled skills, list names, or print raw `SKILL.md` (no store needed) |
 
 > Pass `-c`/`--compact` on `query`, `check`, `list`, and `history` for plain agent-friendly output. Prefix single-word queries matching a subcommand with `--` (e.g., `mementic query -- stats`).
 
-## Onboarding skill (optional)
+## Skills (optional)
 
-Seed an existing repo from its ADRs, specs, and code invariants with the bundled `mementic-extract` skill (`mementic init` never installs skills):
+Install bundled agent skills on demand (`mementic init` never installs skills):
+
+- **`mementic-extract-repo`:** Seed a repository's rules store from ADRs, specs, architecture docs, and non-obvious code invariants with human review.
+- **`mementic-extract-session`:** Curate 0 to 5 durable rules, rejected alternatives, or rule deprecations from the current open session with mandatory human approval.
 
 ```bash
-mementic skill install                     # default: .agents/skills
-mementic skill install -d ~/.claude/skills # supports ~ expansion
-mementic skill show                        # print raw SKILL.md without writing
+mementic skill install                           # install all bundled skills to .agents/skills
+mementic skill install -d ~/.claude/skills       # supports ~ expansion
+mementic skill list                              # list available bundled skill names
+mementic skill show mementic-extract-repo        # print raw SKILL.md without writing
 ```
 
 ### The enforcement contract (summary)
@@ -125,7 +129,7 @@ Avoid double billing on client retries.
 
 - **Git-bounded discovery:** Commands walk up from CWD to the nearest `.mementic/rules/` and stop at `.git` (including worktrees). Outside Git and during `mementic init`, resolution stays CWD-local.
 - **CWD-relative paths:** `--scope` and `query file` resolve from CWD and refuse paths owned by a foreign store.
-- **Limitations:** Starts empty (seed via `mementic-extract` or as you work); `mementic check` is informational (does not statically verify code); enforcement relies on agent instruction adherence.
+- **Limitations:** Starts empty (seed via `mementic-extract-repo`, `mementic-extract-session`, or as you work); `mementic check` is informational (does not statically verify code); enforcement relies on agent instruction adherence.
 
 <details>
 <summary><strong>Docker Sandboxes (<code>sbx</code>)</strong></summary>
