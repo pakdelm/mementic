@@ -92,7 +92,7 @@ def test_skill_install_is_idempotent(bare_dir: Path) -> None:
 
 
 def test_skill_commands_do_not_mutate_existing_graph(bare_dir: Path) -> None:
-    """Neither skill install nor skill show modifies .mementic/rules/ or AGENTS.md."""
+    """Neither skill install, skill list, nor skill show modifies .mementic/rules/ or AGENTS.md."""
     init_result = _run("init")
     assert init_result.exit_code == 0, init_result.output
     rules_dir = bare_dir / ".mementic" / "rules"
@@ -102,11 +102,11 @@ def test_skill_commands_do_not_mutate_existing_graph(bare_dir: Path) -> None:
     first_skill = list_bundled_skills()[0]
 
     install_result = _run("skill", "install")
-    show_list_result = _run("skill", "show")
+    list_result = _run("skill", "list")
     show_named_result = _run("skill", "show", first_skill)
 
     assert install_result.exit_code == 0, install_result.output
-    assert show_list_result.exit_code == 0, show_list_result.stderr
+    assert list_result.exit_code == 0, list_result.stderr
     assert show_named_result.exit_code == 0, show_named_result.stderr
     assert sorted(p.name for p in rules_dir.iterdir()) == rules_before
     assert agents_md.read_bytes() == agents_before
@@ -189,9 +189,9 @@ def test_skill_install_warns_inside_panel_on_oserror(
     assert "Warning:" in output
 
 
-def test_skill_show_without_name_lists_available_skills_sorted(bare_dir: Path) -> None:
-    """skill show without NAME lists bundled skills one per line without creating files."""
-    result = _run("skill", "show")
+def test_skill_list_lists_available_skills_sorted(bare_dir: Path) -> None:
+    """skill list prints bundled skills one per line without creating files."""
+    result = _run("skill", "list")
 
     assert result.exit_code == 0, result.stderr
     assert result.stdout.splitlines() == list_bundled_skills()
@@ -201,17 +201,26 @@ def test_skill_show_without_name_lists_available_skills_sorted(bare_dir: Path) -
     assert not (bare_dir / "AGENTS.md").exists()
 
 
-def test_skill_show_without_name_when_empty_prints_nothing(
+def test_skill_list_when_empty_prints_nothing(
     bare_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """skill show exits 0 and prints nothing when no bundled skills exist."""
+    """skill list exits 0 and prints nothing when no bundled skills exist."""
     monkeypatch.setattr("mementic.cli.skill.list_bundled_skills", list)
 
-    result = _run("skill", "show")
+    result = _run("skill", "list")
 
     assert result.exit_code == 0, result.stderr
     assert result.stdout == ""
     assert result.stderr == ""
+    assert not (bare_dir / ".mementic").exists()
+    assert not (bare_dir / "AGENTS.md").exists()
+
+
+def test_skill_show_requires_name(bare_dir: Path) -> None:
+    """skill show without NAME exits with usage error code 2."""
+    result = _run("skill", "show")
+
+    assert result.exit_code == 2
     assert not (bare_dir / ".mementic").exists()
     assert not (bare_dir / "AGENTS.md").exists()
 
@@ -232,10 +241,10 @@ def test_skill_show_with_name_outputs_raw_skill_byte_for_byte(bare_dir: Path) ->
         assert not (bare_dir / "AGENTS.md").exists()
 
 
-def test_skill_show_does_not_import_rich() -> None:
-    """Neither skill show listing nor skill show <name> imports Rich or mementic.console."""
+def test_skill_list_and_show_do_not_import_rich() -> None:
+    """Neither skill list nor skill show <name> imports Rich or mementic.console."""
     first_skill = list_bundled_skills()[0]
-    for argv in (["skill", "show"], ["skill", "show", first_skill]):
+    for argv in (["skill", "list"], ["skill", "show", first_skill]):
         code = (
             "import sys\n"
             "from typer.testing import CliRunner\n"
@@ -267,12 +276,13 @@ def test_skill_show_unknown_name_exits_2_naming_available(bare_dir: Path) -> Non
 
 
 def test_skill_help_lists_subcommands() -> None:
-    """mementic skill --help documents both install and show subcommands."""
+    """mementic skill --help documents install, list, and show subcommands."""
     result = _run("skill", "--help")
 
     assert result.exit_code == 0, result.output
     output = _strip_ansi(result.stdout)
     assert "install" in output
+    assert "list" in output
     assert "show" in output
 
 

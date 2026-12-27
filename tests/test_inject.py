@@ -661,6 +661,8 @@ def test_bundled_mementic_extract_session_commands_and_workflow() -> None:
         "refactor",
         "linter",
         "TODO",
+        "stop immediately",
+        "do not auto-initialize",
     ):
         assert required_token in text, f"session SKILL.md missing required token: {required_token}"
 

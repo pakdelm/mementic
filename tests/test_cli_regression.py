@@ -394,6 +394,7 @@ def test_readme_documents_bundled_skills() -> None:
         "mementic-extract-repo",
         "mementic-extract-session",
         "mementic skill install",
+        "mementic skill list",
         "mementic skill show",
     ):
         assert expected in readme, f"README.md missing {expected!r}"

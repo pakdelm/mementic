@@ -78,19 +78,21 @@ def install(
     console.print(panel(*(text(escape(line)) for line in messages), title="Mementic skills"))
 
 
+@skill_app.command(name="list")
+def list_skills() -> None:
+    """List available bundled skill names, one per line."""
+    for skill_name in list_bundled_skills():
+        typer.echo(skill_name)
+
+
 @skill_app.command()
 def show(
-    name: str | None = typer.Argument(
-        None,
-        help="Bundled skill name to print (omit to list available skills)",
+    name: str = typer.Argument(
+        ...,
+        help="Bundled skill name to print",
     ),
 ) -> None:
-    """List available bundled skills or print a skill's raw SKILL.md to stdout."""
-    if name is None:
-        for skill_name in list_bundled_skills():
-            typer.echo(skill_name)
-        return
-
+    """Print a bundled skill's raw SKILL.md to stdout."""
     try:
         content = load_skill(name)
     except KeyError as exc:
